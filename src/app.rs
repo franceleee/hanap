@@ -1447,10 +1447,16 @@ impl HanapApp {
                 });
         }
 
-        egui::CentralPanel::default().show(ctx, |ui| {
-            self.ui_explorer_top_chrome(ui);
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::BG_BASE)
+                    .inner_margin(egui::Margin::symmetric(10.0, 6.0)),
+            )
+            .show(ctx, |ui| {
+                self.ui_explorer_top_chrome(ui);
 
-            ui.separator();
+                ui.separator();
 
             let (show_this_pc, is_offline, is_live, results_empty, is_all_indexed, is_searching) = {
                 let tab = &self.search_tabs[self.active_search_tab];
@@ -1519,22 +1525,7 @@ impl HanapApp {
                 return;
             }
 
-            // Background interaction registered BEFORE items so item widgets receive priority
-            let pane_rect = ui.available_rect_before_wrap();
-            let bg_resp = ui.interact(
-                pane_rect,
-                ui.id().with("explorer_pane_bg"),
-                egui::Sense::click(),
-            );
-            if bg_resp.clicked() {
-                let tab = &mut self.search_tabs[self.active_search_tab];
-                tab.selected_paths.clear();
-                tab.primary_selected = None;
-                tab.selection_anchor = None;
-            }
-            self.attach_background_context_menu(&bg_resp);
-
-            // Dispatch to all 8 Windows Explorer view modes
+            // Dispatch to all 8 Windows Explorer view modes (each wires its own empty-space context menu)
             match self.config.view_mode {
                 ViewMode::Details => self.ui_details_view(ctx, ui),
                 ViewMode::List => self.ui_compact_list_view(ctx, ui),
@@ -2559,10 +2550,16 @@ impl HanapApp {
             }
         }
 
+        let mut scroll_bg: Option<egui::Response> = None;
         ui.push_id("this_pc_scroll", |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    scroll_bg = Some(ui.interact(
+                        ui.clip_rect(),
+                        ui.id().with("this_pc_scroll_bg"),
+                        egui::Sense::click(),
+                    ));
                     ui.add_space(6.0);
 
                     // 1. Folders section
@@ -2582,7 +2579,7 @@ impl HanapApp {
                                         let (fill, stroke) = if is_sel {
                                             (theme::BG_SELECTED, egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE))
                                         } else {
-                                            (theme::BG_SURFACE, egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                                            (Color32::TRANSPARENT, egui::Stroke::NONE)
                                         };
                                         let frame_resp = egui::Frame::none()
                                             .fill(fill)
@@ -2612,10 +2609,10 @@ impl HanapApp {
                                         if resp.hovered() {
                                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                             if !is_sel {
-                                                ui.painter().rect_stroke(
+                                                ui.painter().rect_filled(
                                                     frame_resp.rect,
                                                     6.0,
-                                                    egui::Stroke::new(1.0_f32, theme::ACCENT_SOFT),
+                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
                                                 );
                                             }
                                         }
@@ -2669,7 +2666,7 @@ impl HanapApp {
                                     let fill = if is_sel {
                                         theme::BG_SELECTED
                                     } else {
-                                        theme::BG_SURFACE
+                                        Color32::TRANSPARENT
                                     };
                                     let indexed_cnt = self
                                         .drive_stats
@@ -2692,14 +2689,11 @@ impl HanapApp {
                                     let frame_resp = egui::Frame::none()
                                         .fill(fill)
                                         .rounding(6.0)
-                                        .stroke(egui::Stroke::new(
-                                            1.0_f32,
-                                            if is_sel {
-                                                theme::BORDER_ACTIVE
-                                            } else {
-                                                theme::BORDER_SUBTLE
-                                            },
-                                        ))
+                                        .stroke(if is_sel {
+                                            egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE)
+                                        } else {
+                                            egui::Stroke::NONE
+                                        })
                                         .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                                         .show(ui, |ui| {
                                             ui.set_width(card_w - 20.0);
@@ -2786,10 +2780,10 @@ impl HanapApp {
                                     if resp.hovered() {
                                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                         if !is_sel {
-                                            ui.painter().rect_stroke(
+                                            ui.painter().rect_filled(
                                                 frame_resp.rect,
                                                 6.0,
-                                                egui::Stroke::new(1.0_f32, theme::ACCENT_SOFT),
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 14),
                                             );
                                         }
                                     }
@@ -2838,17 +2832,14 @@ impl HanapApp {
                                         .fill(if is_sel {
                                             theme::BG_SELECTED
                                         } else {
-                                            Color32::from_rgb(36, 33, 30)
+                                            Color32::TRANSPARENT
                                         })
                                         .rounding(6.0)
-                                        .stroke(egui::Stroke::new(
-                                            1.0_f32,
-                                            if is_sel {
-                                                theme::BORDER_ACTIVE
-                                            } else {
-                                                theme::BORDER_SUBTLE
-                                            },
-                                        ))
+                                        .stroke(if is_sel {
+                                            egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE)
+                                        } else {
+                                            egui::Stroke::NONE
+                                        })
                                         .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                                         .show(ui, |ui| {
                                             ui.set_width(card_w - 20.0);
@@ -2894,6 +2885,13 @@ impl HanapApp {
                 });
         });
 
+        if let Some(bg) = scroll_bg {
+            if bg.clicked() {
+                self.selected_drive_root = None;
+            }
+            self.attach_background_context_menu(&bg);
+        }
+
         if let Some(f) = open_folder {
             self.navigate_active_tab(TabLocation::Folder(f), true);
         }
@@ -2921,6 +2919,7 @@ impl HanapApp {
 
         let mut new_view: Option<ViewMode> = None;
         let mut new_sort: Option<ColumnId> = None;
+        let mut new_sort_order: Option<SortOrder> = None;
         let mut new_group: Option<GroupBy> = None;
         let mut do_refresh = false;
         let mut do_paste: Option<String> = None;
@@ -2945,11 +2944,27 @@ impl HanapApp {
             });
             ui.menu_button("↕ Sort by", |ui| {
                 let cur_sort = self.search_tabs[self.active_search_tab].query.sort_field;
+                let cur_order = self.search_tabs[self.active_search_tab].query.sort_order;
                 for sf in ColumnId::ALL {
                     if ui.selectable_label(cur_sort == sf, sf.label()).clicked() {
                         new_sort = Some(sf);
                         ui.close_menu();
                     }
+                }
+                ui.separator();
+                if ui
+                    .selectable_label(cur_order == SortOrder::Asc, "↑ Ascending")
+                    .clicked()
+                {
+                    new_sort_order = Some(SortOrder::Asc);
+                    ui.close_menu();
+                }
+                if ui
+                    .selectable_label(cur_order == SortOrder::Desc, "↓ Descending")
+                    .clicked()
+                {
+                    new_sort_order = Some(SortOrder::Desc);
+                    ui.close_menu();
                 }
             });
             ui.menu_button("🗂 Group by", |ui| {
@@ -3013,6 +3028,11 @@ impl HanapApp {
         }
         if let Some(sf) = new_sort {
             self.toggle_sort_column(sf);
+        }
+        if let Some(ord) = new_sort_order {
+            let tab = &mut self.search_tabs[self.active_search_tab];
+            tab.query.sort_order = ord;
+            tab.dirty = true;
         }
         if let Some(gb) = new_group {
             self.config.group_by = gb;
@@ -3085,158 +3105,204 @@ impl HanapApp {
         let header_font_size = (self.config.ui_font_size - 1.5).max(12.0);
         let row_font_size = self.config.ui_font_size;
 
-        egui::Frame::none()
-            .fill(theme::BG_BASE)
-            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
-            .rounding(6.0)
-            .inner_margin(egui::Margin::same(1.0))
-            .show(ui, |ui| {
-                ui.push_id("details_h_scroll", |ui| {
-                    egui::ScrollArea::horizontal()
-                        .auto_shrink([false, false])
+        let mut scroll_bg: Option<egui::Response> = None;
+
+        ui.push_id("details_h_scroll", |ui| {
+            egui::ScrollArea::horizontal()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let header_resp = egui::Frame::none()
+                        .fill(theme::BG_BASE)
                         .show(ui, |ui| {
-                            let header_resp = egui::Frame::none()
-                                .fill(theme::BG_SURFACE)
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 0.0;
-                                        for col in &mut self.config.column_specs {
-                                            if !col.visible {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                for col in &mut self.config.column_specs {
+                                    if !col.visible {
+                                        continue;
+                                    }
+                                    let is_sorted = sort_field == col.id;
+                                    let title = if is_sorted {
+                                        format!("{} {}", col.id.label(), sort_arrow)
+                                    } else {
+                                        col.id.label().to_string()
+                                    };
+                                    let resp = details_header_cell(
+                                        ui,
+                                        col.width,
+                                        header_height,
+                                        &title,
+                                        is_sorted,
+                                        header_font_size,
+                                    );
+                                    if resp.clicked() {
+                                        clicked_sort = Some(col.id);
+                                    }
+                                    resp.context_menu(|ui| {
+                                        if ui.button("↔ Size Column to Fit").clicked() {
+                                            autofit_col = Some(col.id);
+                                            ui.close_menu();
+                                        }
+                                        if ui.button("↔ Size All Columns to Fit").clicked() {
+                                            autofit_all = true;
+                                            ui.close_menu();
+                                        }
+                                        ui.separator();
+                                        ui.label(RichText::new("Columns").strong());
+                                        for &(cid, is_vis) in &menu_snapshot {
+                                            if cid == ColumnId::Name {
                                                 continue;
                                             }
-                                            let is_sorted = sort_field == col.id;
-                                            let title = if is_sorted {
-                                                format!("{} {}", col.id.label(), sort_arrow)
-                                            } else {
-                                                col.id.label().to_string()
-                                            };
-                                            let resp = details_header_cell(
-                                                ui,
-                                                col.width,
-                                                header_height,
-                                                &title,
-                                                is_sorted,
-                                                header_font_size,
-                                            );
-                                            if resp.clicked() {
-                                                clicked_sort = Some(col.id);
-                                            }
-                                            resp.context_menu(|ui| {
-                                                if ui.button("↔ Size Column to Fit").clicked() {
-                                                    autofit_col = Some(col.id);
-                                                    ui.close_menu();
-                                                }
-                                                if ui.button("↔ Size All Columns to Fit").clicked() {
-                                                    autofit_all = true;
-                                                    ui.close_menu();
-                                                }
-                                                ui.separator();
-                                                ui.label(RichText::new("Columns").strong());
-                                                for &(cid, is_vis) in &menu_snapshot {
-                                                    if cid == ColumnId::Name {
-                                                        continue;
-                                                    }
-                                                    let mut checked = is_vis;
-                                                    if ui.checkbox(&mut checked, cid.label()).changed()
-                                                    {
-                                                        toggle_col_id = Some(cid);
-                                                        ui.close_menu();
-                                                    }
-                                                }
-                                                ui.separator();
-                                                if ui.button("⚙ More… (Choose Details)").clicked() {
-                                                    open_choose_details = true;
-                                                    ui.close_menu();
-                                                }
-                                            });
-
-                                            let (drag_stopped, dbl_clicked) = column_resizer(
-                                                ui,
-                                                &mut col.width,
-                                                col.id.min_width(),
-                                                col.id.max_width(),
-                                                header_height,
-                                            );
-                                            if drag_stopped {
-                                                save_columns = true;
-                                            }
-                                            if dbl_clicked {
-                                                autofit_col = Some(col.id);
+                                            let mut checked = is_vis;
+                                            if ui.checkbox(&mut checked, cid.label()).changed() {
+                                                toggle_col_id = Some(cid);
+                                                ui.close_menu();
                                             }
                                         }
+                                        ui.separator();
+                                        if ui.button("⚙ More… (Choose Details)").clicked() {
+                                            open_choose_details = true;
+                                            ui.close_menu();
+                                        }
                                     });
-                                })
-                                .response;
-                            ui.painter().hline(
-                                header_resp.rect.x_range(),
-                                header_resp.rect.bottom(),
-                                egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
-                            );
 
-                            if let Some(cid) = autofit_col {
-                                let results = &self.search_tabs[self.active_search_tab].results;
-                                if let Some(c) =
-                                    self.config.column_specs.iter_mut().find(|c| c.id == cid)
-                                {
-                                    c.width = autofit_column_width(ui, cid, results);
-                                    save_columns = true;
-                                }
-                            }
-                            if autofit_all {
-                                let results = &self.search_tabs[self.active_search_tab].results;
-                                for c in &mut self.config.column_specs {
-                                    if c.visible {
-                                        c.width = autofit_column_width(ui, c.id, results);
+                                    let (drag_stopped, dbl_clicked) = column_resizer(
+                                        ui,
+                                        &mut col.width,
+                                        col.id.min_width(),
+                                        col.id.max_width(),
+                                        header_height,
+                                    );
+                                    if drag_stopped {
+                                        save_columns = true;
+                                    }
+                                    if dbl_clicked {
+                                        autofit_col = Some(col.id);
                                     }
                                 }
-                                save_columns = true;
-                            }
-                            if let Some(cid) = toggle_col_id {
-                                if let Some(c) =
-                                    self.config.column_specs.iter_mut().find(|c| c.id == cid)
-                                {
-                                    c.visible = !c.visible;
-                                    save_columns = true;
-                                }
-                            }
-                            if open_choose_details {
-                                self.show_choose_details = true;
-                            }
-                            if save_columns {
-                                let _ = self.config.save();
-                            }
-                            if let Some(sf) = clicked_sort {
-                                self.toggle_sort_column(sf);
-                            }
+                            });
+                        })
+                        .response;
+                    let _ = header_resp;
 
-                            let visible_cols: Vec<ColumnSpec> = self
-                                .config
-                                .column_specs
-                                .iter()
-                                .filter(|c| c.visible)
-                                .cloned()
-                                .collect();
+                    if let Some(cid) = autofit_col {
+                        let results = &self.search_tabs[self.active_search_tab].results;
+                        if let Some(c) =
+                            self.config.column_specs.iter_mut().find(|c| c.id == cid)
+                        {
+                            c.width = autofit_column_width(ui, cid, results);
+                            save_columns = true;
+                        }
+                    }
+                    if autofit_all {
+                        let results = &self.search_tabs[self.active_search_tab].results;
+                        for c in &mut self.config.column_specs {
+                            if c.visible {
+                                c.width = autofit_column_width(ui, c.id, results);
+                            }
+                        }
+                        save_columns = true;
+                    }
+                    if let Some(cid) = toggle_col_id {
+                        if let Some(c) =
+                            self.config.column_specs.iter_mut().find(|c| c.id == cid)
+                        {
+                            c.visible = !c.visible;
+                            save_columns = true;
+                        }
+                    }
+                    if open_choose_details {
+                        self.show_choose_details = true;
+                    }
+                    if save_columns {
+                        let _ = self.config.save();
+                    }
+                    if let Some(sf) = clicked_sort {
+                        self.toggle_sort_column(sf);
+                    }
 
-                            let selected_paths =
-                                &self.search_tabs[self.active_search_tab].selected_paths;
-                            let selection_snapshot: Vec<String> =
-                                selected_paths.iter().cloned().collect();
+                    let visible_cols: Vec<ColumnSpec> = self
+                        .config
+                        .column_specs
+                        .iter()
+                        .filter(|c| c.visible)
+                        .cloned()
+                        .collect();
 
-                            if self.config.group_by == GroupBy::None {
-                                let total_rows =
-                                    self.search_tabs[self.active_search_tab].results.len();
-                                ui.push_id("details_flat_scroll", |ui| {
-                                    egui::ScrollArea::vertical()
-                                        .auto_shrink([false, false])
-                                        .show_rows(ui, row_height, total_rows, |ui, row_range| {
-                                            ui.spacing_mut().item_spacing.y = 0.0;
-                                            for idx in row_range {
+                    let selected_paths =
+                        &self.search_tabs[self.active_search_tab].selected_paths;
+                    let selection_snapshot: Vec<String> =
+                        selected_paths.iter().cloned().collect();
+
+                    if self.config.group_by == GroupBy::None {
+                        let total_rows =
+                            self.search_tabs[self.active_search_tab].results.len();
+                        ui.push_id("details_flat_scroll", |ui| {
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show_rows(ui, row_height, total_rows, |ui, row_range| {
+                                    scroll_bg = Some(ui.interact(
+                                        ui.clip_rect(),
+                                        ui.id().with("scroll_bg_ctx"),
+                                        egui::Sense::click(),
+                                    ));
+                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                    for idx in row_range {
+                                        let rec = &self.search_tabs
+                                            [self.active_search_tab]
+                                            .results[idx];
+                                        let is_sel = selected_paths.contains(&rec.path);
+                                        let is_cut = cut_set.contains(&rec.path);
+                                        let disp_name = display_name_for(rec, show_ext);
+                                        render_details_row(
+                                            ui,
+                                            idx,
+                                            rec,
+                                            &disp_name,
+                                            is_sel,
+                                            is_cut,
+                                            0.0,
+                                            row_height,
+                                            row_font_size,
+                                            &visible_cols,
+                                            &selection_snapshot,
+                                            &pinned_snapshot,
+                                            &mut actions,
+                                        );
+                                    }
+                                });
+                        });
+                    } else {
+                        let groups = group_results(
+                            &self.search_tabs[self.active_search_tab].results,
+                            self.config.group_by,
+                        );
+                        ui.push_id("details_grouped_scroll", |ui| {
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    scroll_bg = Some(ui.interact(
+                                        ui.clip_rect(),
+                                        ui.id().with("scroll_bg_ctx"),
+                                        egui::Sense::click(),
+                                    ));
+                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                    for (group_name, indices) in groups {
+                                        let header =
+                                            format!("{} ({})", group_name, indices.len());
+                                        egui::CollapsingHeader::new(
+                                            RichText::new(header).strong(),
+                                        )
+                                        .default_open(true)
+                                        .show(ui, |ui| {
+                                            for idx in indices {
                                                 let rec = &self.search_tabs
                                                     [self.active_search_tab]
                                                     .results[idx];
-                                                let is_sel = selected_paths.contains(&rec.path);
+                                                let is_sel =
+                                                    selected_paths.contains(&rec.path);
                                                 let is_cut = cut_set.contains(&rec.path);
-                                                let disp_name = display_name_for(rec, show_ext);
+                                                let disp_name =
+                                                    display_name_for(rec, show_ext);
                                                 render_details_row(
                                                     ui,
                                                     idx,
@@ -3244,7 +3310,7 @@ impl HanapApp {
                                                     &disp_name,
                                                     is_sel,
                                                     is_cut,
-                                                    0.0,
+                                                    18.0,
                                                     row_height,
                                                     row_font_size,
                                                     &visible_cols,
@@ -3254,58 +3320,22 @@ impl HanapApp {
                                                 );
                                             }
                                         });
+                                    }
                                 });
-                            } else {
-                                let groups = group_results(
-                                    &self.search_tabs[self.active_search_tab].results,
-                                    self.config.group_by,
-                                );
-                                ui.push_id("details_grouped_scroll", |ui| {
-                                    egui::ScrollArea::vertical()
-                                        .auto_shrink([false, false])
-                                        .show(ui, |ui| {
-                                            ui.spacing_mut().item_spacing.y = 0.0;
-                                            for (group_name, indices) in groups {
-                                                let header =
-                                                    format!("{} ({})", group_name, indices.len());
-                                                egui::CollapsingHeader::new(
-                                                    RichText::new(header).strong(),
-                                                )
-                                                .default_open(true)
-                                                .show(ui, |ui| {
-                                                    for idx in indices {
-                                                        let rec = &self.search_tabs
-                                                            [self.active_search_tab]
-                                                            .results[idx];
-                                                        let is_sel =
-                                                            selected_paths.contains(&rec.path);
-                                                        let is_cut = cut_set.contains(&rec.path);
-                                                        let disp_name =
-                                                            display_name_for(rec, show_ext);
-                                                        render_details_row(
-                                                            ui,
-                                                            idx,
-                                                            rec,
-                                                            &disp_name,
-                                                            is_sel,
-                                                            is_cut,
-                                                            18.0,
-                                                            row_height,
-                                                            row_font_size,
-                                                            &visible_cols,
-                                                            &selection_snapshot,
-                                                            &pinned_snapshot,
-                                                            &mut actions,
-                                                        );
-                                                    }
-                                                });
-                                            }
-                                        });
-                                });
-                            }
                         });
+                    }
                 });
-            });
+        });
+
+        if let Some(bg) = scroll_bg {
+            if bg.clicked() {
+                let tab = &mut self.search_tabs[self.active_search_tab];
+                tab.selected_paths.clear();
+                tab.primary_selected = None;
+                tab.selection_anchor = None;
+            }
+            self.attach_background_context_menu(&bg);
+        }
 
         if !actions.is_empty() {
             self.handle_item_actions(ctx, actions);
@@ -3472,10 +3502,16 @@ impl HanapApp {
         let total_items = self.search_tabs[self.active_search_tab].results.len();
         let total_rows = (total_items + cols - 1) / cols;
 
+        let mut scroll_bg: Option<egui::Response> = None;
         ui.push_id("compact_list_scroll", |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show_rows(ui, row_height, total_rows, |ui, row_range| {
+                    scroll_bg = Some(ui.interact(
+                        ui.clip_rect(),
+                        ui.id().with("scroll_bg_ctx"),
+                        egui::Sense::click(),
+                    ));
                     for row_idx in row_range {
                         ui.horizontal(|ui| {
                             for col_idx in 0..cols {
@@ -3531,6 +3567,16 @@ impl HanapApp {
                 });
         });
 
+        if let Some(bg) = scroll_bg {
+            if bg.clicked() {
+                let tab = &mut self.search_tabs[self.active_search_tab];
+                tab.selected_paths.clear();
+                tab.primary_selected = None;
+                tab.selection_anchor = None;
+            }
+            self.attach_background_context_menu(&bg);
+        }
+
         if !actions.is_empty() {
             self.handle_item_actions(ctx, actions);
         }
@@ -3560,10 +3606,16 @@ impl HanapApp {
         let total_items = self.search_tabs[self.active_search_tab].results.len();
         let total_rows = (total_items + cols - 1) / cols;
 
+        let mut scroll_bg: Option<egui::Response> = None;
         ui.push_id("tiles_view_scroll", |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show_rows(ui, tile_h + spacing, total_rows, |ui, row_range| {
+                    scroll_bg = Some(ui.interact(
+                        ui.clip_rect(),
+                        ui.id().with("scroll_bg_ctx"),
+                        egui::Sense::click(),
+                    ));
                     for row_idx in row_range {
                         ui.horizontal(|ui| {
                             for col_idx in 0..cols {
@@ -3598,6 +3650,16 @@ impl HanapApp {
                 });
         });
 
+        if let Some(bg) = scroll_bg {
+            if bg.clicked() {
+                let tab = &mut self.search_tabs[self.active_search_tab];
+                tab.selected_paths.clear();
+                tab.primary_selected = None;
+                tab.selection_anchor = None;
+            }
+            self.attach_background_context_menu(&bg);
+        }
+
         for file in probe_queue {
             self.request_video_probe(&file);
         }
@@ -3622,11 +3684,6 @@ impl HanapApp {
         probe_queue: &mut Vec<FileRecord>,
         actions: &mut Vec<ItemAction>,
     ) {
-        let fill = if is_selected {
-            theme::BG_SELECTED
-        } else {
-            theme::BG_SURFACE
-        };
         let name_color = if is_cut {
             Color32::from_gray(145)
         } else {
@@ -3637,13 +3694,15 @@ impl HanapApp {
         let resp = resp.on_hover_text(&rec.path);
 
         if ui.is_rect_visible(rect) {
-            ui.painter().rect_filled(rect, 5.0, fill);
-            if resp.hovered() && !is_selected {
-                ui.painter().rect_filled(
+            if is_selected {
+                ui.painter().rect_filled(rect, 5.0, theme::BG_SELECTED);
+                ui.painter().rect_stroke(
                     rect,
                     5.0,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 12),
+                    egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE),
                 );
+            } else if resp.hovered() {
+                ui.painter().rect_filled(rect, 5.0, theme::BG_HOVER);
             }
 
             let thumb_box = egui::Rect::from_min_size(
@@ -3715,10 +3774,16 @@ impl HanapApp {
         let row_h = 56.0;
         let total_items = self.search_tabs[self.active_search_tab].results.len();
 
+        let mut scroll_bg: Option<egui::Response> = None;
         ui.push_id("content_view_scroll", |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show_rows(ui, row_h, total_items, |ui, row_range| {
+                    scroll_bg = Some(ui.interact(
+                        ui.clip_rect(),
+                        ui.id().with("scroll_bg_ctx"),
+                        egui::Sense::click(),
+                    ));
                     ui.spacing_mut().item_spacing.y = 0.0;
                     let full_w = ui.available_width().max(420.0);
                     for idx in row_range {
@@ -3746,15 +3811,6 @@ impl HanapApp {
                                     theme::BG_HOVER,
                                 );
                             }
-
-                            // Bottom hairline separator
-                            ui.painter().line_segment(
-                                [
-                                    egui::pos2(rect.left() + 6.0, rect.bottom() - 1.0),
-                                    egui::pos2(rect.right() - 6.0, rect.bottom() - 1.0),
-                                ],
-                                egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
-                            );
 
                             let thumb_box = egui::Rect::from_min_size(
                                 egui::pos2(rect.left() + 8.0, rect.top() + 6.0),
@@ -3868,6 +3924,16 @@ impl HanapApp {
                 });
         });
 
+        if let Some(bg) = scroll_bg {
+            if bg.clicked() {
+                let tab = &mut self.search_tabs[self.active_search_tab];
+                tab.selected_paths.clear();
+                tab.primary_selected = None;
+                tab.selection_anchor = None;
+            }
+            self.attach_background_context_menu(&bg);
+        }
+
         for file in probe_queue {
             self.request_video_probe(&file);
         }
@@ -3913,8 +3979,6 @@ impl HanapApp {
             }
         }
 
-        ui.painter()
-            .rect_filled(thumb_box, 4.0, Color32::from_rgb(40, 45, 55));
         let icon_galley = egui::WidgetText::from(RichText::new(category_icon(&rec.category)).size(24.0))
             .into_galley(
                 ui,
@@ -3955,6 +4019,8 @@ impl HanapApp {
             .cloned()
             .collect();
 
+        let mut scroll_bg: Option<egui::Response> = None;
+
         if self.config.group_by == GroupBy::None {
             let total_items = self.search_tabs[self.active_search_tab].results.len();
             let total_rows = (total_items + cols - 1) / cols;
@@ -3963,6 +4029,11 @@ impl HanapApp {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show_rows(ui, card_h + spacing, total_rows, |ui, row_range| {
+                        scroll_bg = Some(ui.interact(
+                            ui.clip_rect(),
+                            ui.id().with("scroll_bg_ctx"),
+                            egui::Sense::click(),
+                        ));
                         for row_idx in row_range {
                             ui.horizontal(|ui| {
                                 for col_idx in 0..cols {
@@ -4006,6 +4077,11 @@ impl HanapApp {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        scroll_bg = Some(ui.interact(
+                            ui.clip_rect(),
+                            ui.id().with("scroll_bg_ctx"),
+                            egui::Sense::click(),
+                        ));
                         for (group_name, indices) in groups {
                             let header = format!("{} ({})", group_name, indices.len());
                             egui::CollapsingHeader::new(RichText::new(header).strong())
@@ -4046,6 +4122,16 @@ impl HanapApp {
             });
         }
 
+        if let Some(bg) = scroll_bg {
+            if bg.clicked() {
+                let tab = &mut self.search_tabs[self.active_search_tab];
+                tab.selected_paths.clear();
+                tab.primary_selected = None;
+                tab.selection_anchor = None;
+            }
+            self.attach_background_context_menu(&bg);
+        }
+
         for file in probe_queue {
             self.request_video_probe(&file);
         }
@@ -4071,29 +4157,20 @@ impl HanapApp {
         probe_queue: &mut Vec<FileRecord>,
         actions: &mut Vec<ItemAction>,
     ) {
-        let frame_fill = if is_selected {
-            theme::BG_SELECTED
-        } else {
-            theme::BG_SURFACE
-        };
         let (card_rect, card_resp) =
             ui.allocate_exact_size(Vec2::new(card_w, card_h), egui::Sense::click());
         let card_resp = card_resp.on_hover_text(&rec.path);
 
         if ui.is_rect_visible(card_rect) {
-            ui.painter().rect_filled(card_rect, 6.0, frame_fill);
-            if card_resp.hovered() && !is_selected {
-                ui.painter().rect_filled(
-                    card_rect,
-                    6.0,
-                    theme::BG_HOVER,
-                );
-            } else if is_selected {
+            if is_selected {
+                ui.painter().rect_filled(card_rect, 6.0, theme::BG_SELECTED);
                 ui.painter().rect_stroke(
                     card_rect,
                     6.0,
                     egui::Stroke::new(1.0_f32, theme::ACCENT),
                 );
+            } else if card_resp.hovered() {
+                ui.painter().rect_filled(card_rect, 6.0, theme::BG_HOVER);
             }
 
             let inner = card_rect.shrink(6.0);
@@ -4140,11 +4217,6 @@ impl HanapApp {
             }
 
             if !painted_thumb {
-                ui.painter().rect_filled(
-                    thumb_box,
-                    4.0,
-                    Color32::from_rgb(38, 42, 52),
-                );
                 let icon_size = (thumb_h * 0.42).clamp(20.0, 54.0);
                 let icon_galley = egui::WidgetText::from(
                     RichText::new(category_icon(&rec.category)).size(icon_size),
@@ -4918,7 +4990,6 @@ impl HanapApp {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             egui::Grid::new("sql_output_grid")
-                                .striped(true)
                                 .spacing([16.0, 4.0])
                                 .show(ui, |ui| {
                                     for col in &res.columns {
@@ -4990,7 +5061,6 @@ impl HanapApp {
                     let mut changed = false;
 
                     egui::Grid::new("drives_grid")
-                        .striped(true)
                         .spacing([14.0, 6.0])
                         .show(ui, |ui| {
                             ui.label(RichText::new("Path").strong());
@@ -5726,12 +5796,6 @@ fn render_details_row(
         } else if resp.hovered() {
             ui.painter()
                 .rect_filled(highlight_rect, 4.0, theme::BG_HOVER);
-        } else {
-            ui.painter().hline(
-                row_rect.x_range(),
-                row_rect.bottom(),
-                egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
-            );
         }
 
         let clip = ui.clip_rect();
