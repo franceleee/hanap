@@ -234,8 +234,46 @@ impl Database {
 
         let mut bind_values: Vec<String> = Vec::new();
 
-        // Multi-word search: every space-separated token must appear in either name or parent_dir.
-        for token in q.text.split_whitespace() {
+        // Windows Explorer-style search syntax:
+        //   "quoted phrase", ext:mp4, *.mp4, kind:video, size:>100mb / size:large, -exclude
+        for token in tokenize_search_text(&q.text) {
+            let lower = token.to_ascii_lowercase();
+            if let Some(rest) = lower.strip_prefix("ext:").or_else(|| lower.strip_prefix("*.")) {
+                let ext = rest.trim_start_matches('.');
+                if !ext.is_empty() {
+                    let idx = bind_values.len() + 1;
+                    sql.push_str(&format!(" AND f.ext = ?{} COLLATE NOCASE", idx));
+                    bind_values.push(ext.to_string());
+                    continue;
+                }
+            }
+            if let Some(rest) = lower.strip_prefix("kind:") {
+                if let Some(cat) = map_kind_filter(rest) {
+                    let idx = bind_values.len() + 1;
+                    sql.push_str(&format!(" AND f.category = ?{}", idx));
+                    bind_values.push(cat.to_string());
+                    continue;
+                }
+            }
+            if let Some(rest) = lower.strip_prefix("size:") {
+                if let Some(clause) = parse_size_clause(rest) {
+                    sql.push_str(&clause);
+                    continue;
+                }
+            }
+            if let Some(neg) = token.strip_prefix('-') {
+                if !neg.is_empty() {
+                    let pattern = format!("%{}%", neg);
+                    let idx = bind_values.len() + 1;
+                    sql.push_str(&format!(
+                        " AND NOT (f.name LIKE ?{0} COLLATE NOCASE OR f.parent_dir LIKE ?{0} COLLATE NOCASE)",
+                        idx
+                    ));
+                    bind_values.push(pattern);
+                    continue;
+                }
+            }
+
             let pattern = format!("%{}%", token);
             let idx = bind_values.len() + 1;
             sql.push_str(&format!(
@@ -599,4 +637,211 @@ fn map_file_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileRecord> {
         thumb_path: row.get(17)?,
         probe_status: row.get(18)?,
     })
+}
+
+/// Splits search input on whitespace while keeping `"quoted phrases"` together.
+pub fn tokenize_search_text(input: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+
+    for ch in input.chars() {
+        if ch == '"' {
+            in_quotes = !in_quotes;
+        } else if ch.is_whitespace() && !in_quotes {
+            if !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+fn map_kind_filter(raw: &str) -> Option<&'static str> {
+    match raw.trim() {
+        "video" | "videos" => Some("video"),
+        "image" | "images" | "photo" | "photos" | "pic" | "pics" => Some("image"),
+        "audio" | "music" | "sound" | "sounds" => Some("audio"),
+        "doc" | "docs" | "document" | "documents" => Some("document"),
+        "archive" | "archives" | "zip" => Some("archive"),
+        "folder" | "folders" | "dir" | "dirs" => Some("folder"),
+        "other" => Some("other"),
+        _ => None,
+    }
+}
+
+fn parse_size_clause(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    match s {
+        "empty" => return Some(" AND f.is_dir = 0 AND f.size_bytes = 0".to_string()),
+        "tiny" => {
+            return Some(
+                " AND f.is_dir = 0 AND f.size_bytes > 0 AND f.size_bytes <= 1048576".to_string(),
+            )
+        }
+        "small" => {
+            return Some(
+                " AND f.is_dir = 0 AND f.size_bytes > 1048576 AND f.size_bytes <= 10485760"
+                    .to_string(),
+            )
+        }
+        "medium" => {
+            return Some(
+                " AND f.is_dir = 0 AND f.size_bytes > 10485760 AND f.size_bytes <= 104857600"
+                    .to_string(),
+            )
+        }
+        "large" => {
+            return Some(
+                " AND f.is_dir = 0 AND f.size_bytes > 104857600 AND f.size_bytes <= 1073741824"
+                    .to_string(),
+            )
+        }
+        "huge" => {
+            return Some(
+                " AND f.is_dir = 0 AND f.size_bytes > 1073741824 AND f.size_bytes <= 4294967296"
+                    .to_string(),
+            )
+        }
+        "gigantic" => {
+            return Some(" AND f.is_dir = 0 AND f.size_bytes > 4294967296".to_string())
+        }
+        _ => {}
+    }
+
+    let (op, num_str) = if let Some(rest) = s.strip_prefix(">=") {
+        (">=", rest)
+    } else if let Some(rest) = s.strip_prefix("<=") {
+        ("<=", rest)
+    } else if let Some(rest) = s.strip_prefix('>') {
+        (">", rest)
+    } else if let Some(rest) = s.strip_prefix('<') {
+        ("<", rest)
+    } else if let Some(rest) = s.strip_prefix('=') {
+        ("=", rest)
+    } else {
+        ("=", s)
+    };
+
+    let num_str = num_str.trim();
+    let split_idx = num_str
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(num_str.len());
+    let (digits, unit) = num_str.split_at(split_idx);
+    let val: f64 = digits.parse().ok()?;
+    if !val.is_finite() || val < 0.0 {
+        return None;
+    }
+
+    let mult: f64 = match unit.trim() {
+        "" | "b" => 1.0,
+        "k" | "kb" => 1024.0,
+        "m" | "mb" => 1024.0 * 1024.0,
+        "g" | "gb" => 1024.0 * 1024.0 * 1024.0,
+        "t" | "tb" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+
+    let bytes = (val * mult).round() as i64;
+    Some(format!(" AND f.is_dir = 0 AND f.size_bytes {} {}", op, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::FileCategory;
+
+    fn open_memory_db() -> Database {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_SQL).unwrap();
+        Database { conn }
+    }
+
+    fn seed_sample_files(db: &mut Database) {
+        let batch = vec![
+            (
+                r"E:\Videos\vacation clip.mp4".to_string(),
+                "vacation clip.mp4".to_string(),
+                r"E:\Videos".to_string(),
+                "E:".to_string(),
+                "mp4".to_string(),
+                "video".to_string(),
+                false,
+                250 * 1024 * 1024,
+                1000,
+                900,
+                1000,
+            ),
+            (
+                r"E:\Videos\temp draft.mp4".to_string(),
+                "temp draft.mp4".to_string(),
+                r"E:\Videos".to_string(),
+                "E:".to_string(),
+                "mp4".to_string(),
+                "video".to_string(),
+                false,
+                2 * 1024 * 1024,
+                1001,
+                901,
+                1000,
+            ),
+            (
+                r"E:\Photos\beach.jpg".to_string(),
+                "beach.jpg".to_string(),
+                r"E:\Photos".to_string(),
+                "E:".to_string(),
+                "jpg".to_string(),
+                "image".to_string(),
+                false,
+                500 * 1024,
+                1002,
+                902,
+                1000,
+            ),
+        ];
+        db.upsert_file_batch(&batch).unwrap();
+    }
+
+    #[test]
+    fn tokenize_preserves_quotes_and_filters() {
+        let tokens = tokenize_search_text(r#"ext:mp4 "vacation clip" size:>100mb -temp"#);
+        assert_eq!(
+            tokens,
+            vec!["ext:mp4", "vacation clip", "size:>100mb", "-temp"]
+        );
+    }
+
+    #[test]
+    fn search_supports_explorer_filters() {
+        let mut db = open_memory_db();
+        seed_sample_files(&mut db);
+
+        let mut q = SearchQuery::default();
+        q.category = FileCategory::All;
+
+        q.text = "ext:mp4 size:>100mb -temp".to_string();
+        let res = db.search(&q).unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].name, "vacation clip.mp4");
+
+        q.text = "*.jpg".to_string();
+        let res = db.search(&q).unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].name, "beach.jpg");
+
+        q.text = "kind:video -temp".to_string();
+        let res = db.search(&q).unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].name, "vacation clip.mp4");
+
+        q.text = r#""vacation clip""#.to_string();
+        let res = db.search(&q).unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].name, "vacation clip.mp4");
+    }
 }

@@ -743,14 +743,35 @@ impl eframe::App for HanapApp {
 
 impl HanapApp {
     fn ui_search_tab(&mut self, ctx: &Context) {
-        // Keyboard arrow navigation & Enter inside Search tab
+        // Keyboard arrow navigation, Enter, Delete, Alt+Up/Backspace, Ctrl+C inside Search tab
         let mut kb_actions: Vec<ItemAction> = Vec::new();
         let text_editing = ctx.wants_keyboard_input();
         let move_down = ctx.input(|i| i.key_pressed(egui::Key::ArrowDown));
-        let move_up = ctx.input(|i| i.key_pressed(egui::Key::ArrowUp));
+        let move_up = ctx.input(|i| !i.modifiers.alt && i.key_pressed(egui::Key::ArrowUp));
         let press_enter = !text_editing && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+        let press_delete = !text_editing && ctx.input(|i| i.key_pressed(egui::Key::Delete));
+        let press_copy = !text_editing
+            && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::C));
+        let go_parent = !text_editing
+            && ctx.input(|i| {
+                (i.modifiers.alt && i.key_pressed(egui::Key::ArrowUp))
+                    || i.key_pressed(egui::Key::Backspace)
+            });
 
-        if move_down || move_up || press_enter {
+        if go_parent {
+            let tab = &mut self.search_tabs[self.active_search_tab];
+            if let Some(ref folder) = tab.query.folder_filter.clone() {
+                let trimmed = folder.trim().trim_end_matches(['\\', '/']);
+                let parent = Path::new(trimmed)
+                    .parent()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .filter(|s| !s.is_empty());
+                tab.query.folder_filter = parent;
+                tab.dirty = true;
+            }
+        }
+
+        if move_down || move_up || press_enter || press_delete || press_copy {
             let tab = &self.search_tabs[self.active_search_tab];
             if !tab.results.is_empty() {
                 let current_pos = tab
@@ -772,6 +793,17 @@ impl HanapApp {
                 } else if press_enter {
                     if let Some(pos) = current_pos {
                         kb_actions.push(ItemAction::Open(tab.results[pos].clone()));
+                    }
+                } else if press_delete {
+                    if let Some(pos) = current_pos {
+                        kb_actions.push(ItemAction::Trash(tab.results[pos].path.clone()));
+                    }
+                } else if press_copy {
+                    if let Some(pos) = current_pos {
+                        kb_actions.push(ItemAction::CopyText(
+                            tab.results[pos].path.clone(),
+                            "full path",
+                        ));
                     }
                 }
             }
@@ -895,7 +927,7 @@ impl HanapApp {
                 let tab = &mut self.search_tabs[self.active_search_tab];
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut tab.query.text)
-                        .hint_text("Search files, videos, or folders... (Ctrl+F)")
+                        .hint_text("Search files, videos, or folders... (e.g. ext:mp4 size:>100mb -temp) (Ctrl+F)")
                         .desired_width((ui.available_width() - 145.0).max(180.0)),
                 );
                 if self.focus_search_once {
@@ -993,6 +1025,7 @@ impl HanapApp {
                 }
 
                 // Toggleable Columns menu in Details view (plus Windows "Choose Details..." dialog)
+                let mut autofit_all_toolbar = false;
                 if self.config.view_mode == ViewMode::Details {
                     ui.menu_button("Columns ▾", |ui| {
                         for col in &mut self.config.column_specs {
@@ -1004,6 +1037,10 @@ impl HanapApp {
                             }
                         }
                         ui.separator();
+                        if ui.button("↔ Size All Columns to Fit").clicked() {
+                            autofit_all_toolbar = true;
+                            ui.close_menu();
+                        }
                         if ui.button("⚙ More… (Choose Details)").clicked() {
                             self.show_choose_details = true;
                             ui.close_menu();
@@ -1014,6 +1051,15 @@ impl HanapApp {
                             ui.close_menu();
                         }
                     });
+                }
+                if autofit_all_toolbar {
+                    let results = &self.search_tabs[self.active_search_tab].results;
+                    for col in &mut self.config.column_specs {
+                        if col.visible {
+                            col.width = autofit_column_width(ui, col.id, results);
+                        }
+                    }
+                    config_changed = true;
                 }
 
                 ui.separator();
@@ -1112,6 +1158,12 @@ impl HanapApp {
         let mut save_columns = false;
         let mut open_choose_details = false;
         let mut toggle_col_id: Option<ColumnId> = None;
+        let mut autofit_col: Option<ColumnId> = None;
+        let mut autofit_all = !ctx.wants_keyboard_input()
+            && ctx.input(|i| {
+                i.modifiers.command
+                    && (i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals))
+            });
 
         // Snapshot column list for right-click context menus on headers
         let menu_snapshot: Vec<(ColumnId, bool)> = self
@@ -1121,126 +1173,178 @@ impl HanapApp {
             .map(|c| (c.id, c.visible))
             .collect();
 
-        ui.horizontal(|ui| {
-            for col in &mut self.config.column_specs {
-                if !col.visible {
-                    continue;
-                }
-                let title = if sort_field == col.id {
-                    format!("{} {}", col.id.label(), sort_arrow)
-                } else {
-                    col.id.label().to_string()
-                };
-                let resp = details_header_cell(ui, col.width, 22.0, &title);
-                if resp.clicked() {
-                    clicked_sort = Some(col.id);
-                }
-                resp.context_menu(|ui| {
-                    ui.label(RichText::new("Columns").strong());
-                    ui.separator();
-                    for &(cid, is_vis) in &menu_snapshot {
-                        if cid == ColumnId::Name {
-                            continue;
-                        }
-                        let mut checked = is_vis;
-                        if ui.checkbox(&mut checked, cid.label()).changed() {
-                            toggle_col_id = Some(cid);
-                            ui.close_menu();
-                        }
-                    }
-                    ui.separator();
-                    if ui.button("⚙ More… (Choose Details)").clicked() {
-                        open_choose_details = true;
-                        ui.close_menu();
-                    }
-                });
-
-                if column_resizer(ui, &mut col.width, col.id.min_width(), col.id.max_width()) {
-                    save_columns = true;
-                }
-            }
-        });
-
-        if let Some(cid) = toggle_col_id {
-            if let Some(c) = self.config.column_specs.iter_mut().find(|c| c.id == cid) {
-                c.visible = !c.visible;
-                save_columns = true;
-            }
-        }
-        if open_choose_details {
-            self.show_choose_details = true;
-        }
-        if save_columns {
-            let _ = self.config.save();
-        }
-        if let Some(sf) = clicked_sort {
-            self.toggle_sort_column(sf);
-        }
-        ui.separator();
-
-        let visible_cols: Vec<ColumnSpec> = self
-            .config
-            .column_specs
-            .iter()
-            .filter(|c| c.visible)
-            .cloned()
-            .collect();
         let mut actions: Vec<ItemAction> = Vec::new();
         let selected_id = self.search_tabs[self.active_search_tab].selected_file_id;
         let row_height = 24.0;
 
-        if self.config.group_by == GroupBy::None {
-            let total_rows = self.search_tabs[self.active_search_tab].results.len();
-            ui.push_id("details_flat_scroll", |ui| {
-                egui::ScrollArea::both()
-                    .auto_shrink([false, false])
-                    .show_rows(ui, row_height, total_rows, |ui, row_range| {
-                        for idx in row_range {
-                            let rec = &self.search_tabs[self.active_search_tab].results[idx];
-                            render_details_row(
-                                ui,
-                                rec,
-                                selected_id == Some(rec.id),
-                                0.0,
-                                row_height,
-                                &visible_cols,
-                                &mut actions,
-                            );
+        ui.push_id("details_h_scroll", |ui| {
+            egui::ScrollArea::horizontal()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    egui::Frame::none()
+                        .fill(Color32::from_rgb(34, 38, 46))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                for col in &mut self.config.column_specs {
+                                    if !col.visible {
+                                        continue;
+                                    }
+                                    let title = if sort_field == col.id {
+                                        format!("{} {}", col.id.label(), sort_arrow)
+                                    } else {
+                                        col.id.label().to_string()
+                                    };
+                                    let resp = details_header_cell(ui, col.width, 24.0, &title);
+                                    if resp.clicked() {
+                                        clicked_sort = Some(col.id);
+                                    }
+                                    resp.context_menu(|ui| {
+                                        if ui.button("↔ Size Column to Fit").clicked() {
+                                            autofit_col = Some(col.id);
+                                            ui.close_menu();
+                                        }
+                                        if ui.button("↔ Size All Columns to Fit").clicked() {
+                                            autofit_all = true;
+                                            ui.close_menu();
+                                        }
+                                        ui.separator();
+                                        ui.label(RichText::new("Columns").strong());
+                                        for &(cid, is_vis) in &menu_snapshot {
+                                            if cid == ColumnId::Name {
+                                                continue;
+                                            }
+                                            let mut checked = is_vis;
+                                            if ui.checkbox(&mut checked, cid.label()).changed() {
+                                                toggle_col_id = Some(cid);
+                                                ui.close_menu();
+                                            }
+                                        }
+                                        ui.separator();
+                                        if ui.button("⚙ More… (Choose Details)").clicked() {
+                                            open_choose_details = true;
+                                            ui.close_menu();
+                                        }
+                                    });
+
+                                    let (drag_stopped, dbl_clicked) = column_resizer(
+                                        ui,
+                                        &mut col.width,
+                                        col.id.min_width(),
+                                        col.id.max_width(),
+                                    );
+                                    if drag_stopped {
+                                        save_columns = true;
+                                    }
+                                    if dbl_clicked {
+                                        autofit_col = Some(col.id);
+                                    }
+                                }
+                            });
+                        });
+
+                    if let Some(cid) = autofit_col {
+                        let results = &self.search_tabs[self.active_search_tab].results;
+                        if let Some(c) = self.config.column_specs.iter_mut().find(|c| c.id == cid) {
+                            c.width = autofit_column_width(ui, cid, results);
+                            save_columns = true;
                         }
-                    });
-            });
-        } else {
-            let groups = group_results(
-                &self.search_tabs[self.active_search_tab].results,
-                self.config.group_by,
-            );
-            ui.push_id("details_grouped_scroll", |ui| {
-                egui::ScrollArea::both()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for (group_name, indices) in groups {
-                            let header = format!("{} ({})", group_name, indices.len());
-                            egui::CollapsingHeader::new(RichText::new(header).strong())
-                                .default_open(true)
-                                .show(ui, |ui| {
-                                    for idx in indices {
+                    }
+                    if autofit_all {
+                        let results = &self.search_tabs[self.active_search_tab].results;
+                        for c in &mut self.config.column_specs {
+                            if c.visible {
+                                c.width = autofit_column_width(ui, c.id, results);
+                            }
+                        }
+                        save_columns = true;
+                    }
+                    if let Some(cid) = toggle_col_id {
+                        if let Some(c) = self.config.column_specs.iter_mut().find(|c| c.id == cid) {
+                            c.visible = !c.visible;
+                            save_columns = true;
+                        }
+                    }
+                    if open_choose_details {
+                        self.show_choose_details = true;
+                    }
+                    if save_columns {
+                        let _ = self.config.save();
+                    }
+                    if let Some(sf) = clicked_sort {
+                        self.toggle_sort_column(sf);
+                    }
+
+                    ui.separator();
+
+                    let visible_cols: Vec<ColumnSpec> = self
+                        .config
+                        .column_specs
+                        .iter()
+                        .filter(|c| c.visible)
+                        .cloned()
+                        .collect();
+
+                    if self.config.group_by == GroupBy::None {
+                        let total_rows = self.search_tabs[self.active_search_tab].results.len();
+                        ui.push_id("details_flat_scroll", |ui| {
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show_rows(ui, row_height, total_rows, |ui, row_range| {
+                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                    for idx in row_range {
                                         let rec =
                                             &self.search_tabs[self.active_search_tab].results[idx];
                                         render_details_row(
                                             ui,
                                             rec,
                                             selected_id == Some(rec.id),
-                                            18.0,
+                                            idx % 2 == 1,
+                                            0.0,
                                             row_height,
                                             &visible_cols,
                                             &mut actions,
                                         );
                                     }
                                 });
-                        }
-                    });
-            });
-        }
+                        });
+                    } else {
+                        let groups = group_results(
+                            &self.search_tabs[self.active_search_tab].results,
+                            self.config.group_by,
+                        );
+                        ui.push_id("details_grouped_scroll", |ui| {
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                    for (group_name, indices) in groups {
+                                        let header = format!("{} ({})", group_name, indices.len());
+                                        egui::CollapsingHeader::new(RichText::new(header).strong())
+                                            .default_open(true)
+                                            .show(ui, |ui| {
+                                                for (pos, idx) in indices.into_iter().enumerate() {
+                                                    let rec = &self.search_tabs
+                                                        [self.active_search_tab]
+                                                        .results[idx];
+                                                    render_details_row(
+                                                        ui,
+                                                        rec,
+                                                        selected_id == Some(rec.id),
+                                                        pos % 2 == 1,
+                                                        18.0,
+                                                        row_height,
+                                                        &visible_cols,
+                                                        &mut actions,
+                                                    );
+                                                }
+                                            });
+                                    }
+                                });
+                        });
+                    }
+                });
+        });
 
         if !actions.is_empty() {
             self.handle_item_actions(ctx, actions);
@@ -1416,7 +1520,6 @@ impl HanapApp {
                                     ui,
                                     Vec2::new(col_w - 6.0, row_height),
                                     label,
-                                    egui::Layout::left_to_right(egui::Align::Center),
                                     if is_sel {
                                         Some(Color32::from_rgb(38, 79, 120))
                                     } else {
@@ -2361,8 +2464,9 @@ impl HanapApp {
     }
 }
 
-fn column_resizer(ui: &mut egui::Ui, width: &mut f32, min_w: f32, max_w: f32) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(6.0, 22.0), egui::Sense::drag());
+fn column_resizer(ui: &mut egui::Ui, width: &mut f32, min_w: f32, max_w: f32) -> (bool, bool) {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(8.0, 24.0), egui::Sense::click_and_drag());
+    let resp = resp.on_hover_text("Drag to resize column • Double-click to auto-fit");
     let hovered = resp.hovered() || resp.dragged();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -2370,7 +2474,7 @@ fn column_resizer(ui: &mut egui::Ui, width: &mut f32, min_w: f32, max_w: f32) ->
     let color = if hovered {
         Color32::from_rgb(125, 200, 255)
     } else {
-        Color32::from_rgb(65, 70, 80)
+        Color32::from_rgb(95, 102, 115)
     };
     ui.painter().line_segment(
         [
@@ -2382,34 +2486,76 @@ fn column_resizer(ui: &mut egui::Ui, width: &mut f32, min_w: f32, max_w: f32) ->
     if resp.dragged() {
         *width = (*width + resp.drag_delta().x).clamp(min_w, max_w);
     }
-    resp.drag_stopped()
+    (resp.drag_stopped(), resp.double_clicked())
 }
 
-/// Allocates a fixed-size clickable cell and renders left- or right-aligned text clipped to the cell width.
+fn autofit_column_width(ui: &egui::Ui, col_id: ColumnId, results: &[FileRecord]) -> f32 {
+    let mut max_w = egui::WidgetText::from(RichText::new(col_id.label()).strong())
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Body,
+        )
+        .size()
+        .x
+        + 28.0;
+    for rec in results.iter().take(400) {
+        let text = if col_id == ColumnId::Name {
+            format!("{} {}", category_icon(&rec.category), &rec.name)
+        } else {
+            format_column_cell(rec, col_id, 512)
+        };
+        let w = egui::WidgetText::from(text)
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Extend),
+                f32::INFINITY,
+                egui::TextStyle::Body,
+            )
+            .size()
+            .x
+            + 20.0;
+        if w > max_w {
+            max_w = w;
+        }
+    }
+    max_w.clamp(col_id.min_width(), col_id.max_width())
+}
+
+/// Allocates a fixed-size clickable cell and paints left-aligned text without disturbing egui's layout cursor.
 fn paint_aligned_cell(
     ui: &mut egui::Ui,
     size: Vec2,
     text: impl Into<egui::WidgetText>,
-    layout: egui::Layout,
     base_fill: Option<Color32>,
     hover_fill: Option<Color32>,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    if let Some(fill) = base_fill {
-        ui.painter().rect_filled(rect, 2.0, fill);
-    } else if resp.hovered() {
-        if let Some(fill) = hover_fill {
+    if ui.is_rect_visible(rect) {
+        if let Some(fill) = base_fill {
             ui.painter().rect_filled(rect, 2.0, fill);
+        } else if resp.hovered() {
+            if let Some(fill) = hover_fill {
+                ui.painter().rect_filled(rect, 2.0, fill);
+            }
         }
+        let text_rect = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 6.0, rect.top()),
+            egui::pos2((rect.right() - 4.0).max(rect.left() + 6.0), rect.bottom()),
+        );
+        let widget_text: egui::WidgetText = text.into();
+        let galley = widget_text.into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            text_rect.width().max(1.0),
+            egui::TextStyle::Body,
+        );
+        let pos = egui::pos2(text_rect.left(), rect.center().y - galley.size().y * 0.5);
+        ui.painter()
+            .with_clip_rect(text_rect.intersect(ui.clip_rect()))
+            .galley(pos, galley, ui.visuals().text_color());
     }
-    let text_rect = rect.shrink2(Vec2::new(4.0, 0.0));
-    ui.allocate_new_ui(
-        egui::UiBuilder::new().max_rect(text_rect).layout(layout),
-        |ui| {
-            ui.set_clip_rect(text_rect.intersect(ui.clip_rect()));
-            ui.add(egui::Label::new(text).truncate().selectable(false));
-        },
-    );
     resp
 }
 
@@ -2418,86 +2564,99 @@ fn details_header_cell(ui: &mut egui::Ui, width: f32, height: f32, title: &str) 
         ui,
         Vec2::new(width, height),
         RichText::new(title).strong(),
-        egui::Layout::left_to_right(egui::Align::Center),
         None,
-        Some(Color32::from_rgba_unmultiplied(255, 255, 255, 16)),
+        Some(Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_details_row(
     ui: &mut egui::Ui,
     rec: &FileRecord,
     is_selected: bool,
+    is_odd_row: bool,
     indent_offset: f32,
     row_height: f32,
     visible_cols: &[ColumnSpec],
     actions: &mut Vec<ItemAction>,
 ) {
-    let row_bg = if is_selected {
-        Color32::from_rgb(38, 79, 120)
-    } else {
-        Color32::TRANSPARENT
-    };
-    let hover_fill = if is_selected {
-        None
-    } else {
-        Some(Color32::from_rgba_unmultiplied(255, 255, 255, 12))
-    };
+    let total_w: f32 = visible_cols
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let cw = if i == 0 {
+                (c.width - indent_offset).max(60.0)
+            } else {
+                c.width
+            };
+            cw + 8.0
+        })
+        .sum();
 
-    egui::Frame::none()
-        .fill(row_bg)
-        .rounding(2.0)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (i, col) in visible_cols.iter().enumerate() {
-                    let w = if i == 0 {
-                        (col.width - indent_offset).max(60.0)
-                    } else {
-                        col.width
-                    };
-                    let max_chars = ((w / 5.0) as usize).max(16);
-                    let layout = if col.id == ColumnId::Size {
-                        egui::Layout::right_to_left(egui::Align::Center)
-                    } else {
-                        egui::Layout::left_to_right(egui::Align::Center)
-                    };
+    let (row_rect, resp) =
+        ui.allocate_exact_size(Vec2::new(total_w.max(60.0), row_height), egui::Sense::click());
+    let resp = resp.on_hover_text(&rec.path);
 
-                    let resp = if col.id == ColumnId::Name {
-                        let label_text = format!("{} {}", category_icon(&rec.category), &rec.name);
-                        paint_aligned_cell(
-                            ui,
-                            Vec2::new(w, row_height),
-                            label_text,
-                            layout,
-                            None,
-                            hover_fill,
-                        )
-                        .on_hover_text(&rec.path)
-                    } else {
-                        let cell_text = format_column_cell(rec, col.id, max_chars);
-                        paint_aligned_cell(
-                            ui,
-                            Vec2::new(w, row_height),
-                            cell_text,
-                            layout,
-                            None,
-                            hover_fill,
-                        )
-                    };
+    if ui.is_rect_visible(row_rect) {
+        if is_selected {
+            ui.painter()
+                .rect_filled(row_rect, 2.0, Color32::from_rgb(38, 79, 120));
+        } else if resp.hovered() {
+            ui.painter().rect_filled(
+                row_rect,
+                2.0,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+            );
+        } else if is_odd_row {
+            ui.painter().rect_filled(
+                row_rect,
+                0.0,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 5),
+            );
+        }
 
-                    if resp.clicked() {
-                        actions.push(ItemAction::Select(rec.clone()));
-                    }
-                    if resp.double_clicked() {
-                        actions.push(ItemAction::Open(rec.clone()));
-                    }
-                    attach_item_context_menu(&resp, rec, actions);
+        let clip = ui.clip_rect();
+        let text_color = ui.visuals().text_color();
+        let mut x = row_rect.left();
 
-                    let (_, _) =
-                        ui.allocate_exact_size(Vec2::new(6.0, row_height), egui::Sense::hover());
-                }
-            });
-        });
+        for (i, col) in visible_cols.iter().enumerate() {
+            let col_w = if i == 0 {
+                (col.width - indent_offset).max(60.0)
+            } else {
+                col.width
+            };
+            let text_rect = egui::Rect::from_min_max(
+                egui::pos2(x + 6.0, row_rect.top()),
+                egui::pos2((x + col_w - 4.0).max(x + 6.0), row_rect.bottom()),
+            );
+            let text = if col.id == ColumnId::Name {
+                format!("{} {}", category_icon(&rec.category), &rec.name)
+            } else {
+                let max_chars = ((col_w / 5.0) as usize).max(16);
+                format_column_cell(rec, col.id, max_chars)
+            };
+            let galley = egui::WidgetText::from(text).into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                text_rect.width().max(1.0),
+                egui::TextStyle::Body,
+            );
+            let pos = egui::pos2(text_rect.left(), row_rect.center().y - galley.size().y * 0.5);
+            ui.painter()
+                .with_clip_rect(text_rect.intersect(clip))
+                .galley(pos, galley, text_color);
+
+            x += col_w + 8.0;
+        }
+    }
+
+    if resp.clicked() {
+        actions.push(ItemAction::Select(rec.clone()));
+    }
+    if resp.double_clicked() {
+        actions.push(ItemAction::Open(rec.clone()));
+    }
+    attach_item_context_menu(&resp, rec, actions);
 }
 
 fn format_column_cell(rec: &FileRecord, id: ColumnId, max_chars: usize) -> String {
