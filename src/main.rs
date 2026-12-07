@@ -7,8 +7,10 @@ mod duplicates;
 mod flourish;
 mod models;
 mod scanner;
+mod thumbs;
 mod util;
 mod video;
+mod win_fs;
 
 use app::HanapApp;
 

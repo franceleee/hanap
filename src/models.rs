@@ -232,6 +232,8 @@ pub enum ViewMode {
     List,
     #[serde(alias = "ListWithPreview")]
     Details,
+    Tiles,
+    Content,
 }
 
 impl ViewMode {
@@ -243,6 +245,8 @@ impl ViewMode {
             ViewMode::SmallIcons => "Small Icons",
             ViewMode::List => "List",
             ViewMode::Details => "Details",
+            ViewMode::Tiles => "Tiles",
+            ViewMode::Content => "Content",
         }
     }
 
@@ -262,18 +266,29 @@ impl ViewMode {
             ViewMode::LargeIcons => (220.0, 195.0, 122.0),
             ViewMode::MediumIcons => (165.0, 155.0, 88.0),
             ViewMode::SmallIcons => (130.0, 118.0, 58.0),
-            ViewMode::List | ViewMode::Details => (220.0, 195.0, 122.0),
+            ViewMode::List | ViewMode::Details | ViewMode::Tiles | ViewMode::Content => {
+                (220.0, 195.0, 122.0)
+            }
         }
     }
 
-    pub const ALL: [ViewMode; 6] = [
+    pub const ALL: [ViewMode; 8] = [
         ViewMode::ExtraLargeIcons,
         ViewMode::LargeIcons,
         ViewMode::MediumIcons,
         ViewMode::SmallIcons,
         ViewMode::List,
         ViewMode::Details,
+        ViewMode::Tiles,
+        ViewMode::Content,
     ];
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabLocation {
+    ThisPc,
+    Folder(String),
+    AllIndexed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -463,4 +478,14 @@ pub enum BgEvent {
     },
     WatcherChanged,
     StatusMessage(String),
+    FileOpProgress(String),
+    FileOpFinished {
+        message: String,
+        dest_dir: String,
+    },
+    LiveSearchResults {
+        tab_id: usize,
+        generation: u64,
+        records: Vec<FileRecord>,
+    },
 }

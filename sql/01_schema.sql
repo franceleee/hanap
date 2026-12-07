@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS videos (
 -- INDEXES (Make searching, filtering, sorting, and duplicate finding fast)
 -- ============================================================================
 CREATE INDEX IF NOT EXISTS idx_files_name_nocase ON files(name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_files_parent_dir  ON files(parent_dir COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_files_drive       ON files(drive);
 CREATE INDEX IF NOT EXISTS idx_files_category    ON files(category);
 CREATE INDEX IF NOT EXISTS idx_files_size        ON files(size_bytes);

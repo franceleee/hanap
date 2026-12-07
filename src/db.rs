@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
 
@@ -31,6 +32,10 @@ impl Database {
         );
         let _ = conn.execute("ALTER TABLE videos ADD COLUMN fps REAL", []);
         let _ = conn.execute("ALTER TABLE videos ADD COLUMN bitrate_kbps INTEGER", []);
+        let _ = conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_files_parent_dir ON files(parent_dir COLLATE NOCASE)",
+            [],
+        );
         Ok(Self { conn })
     }
 
@@ -221,6 +226,139 @@ impl Database {
         Ok(())
     }
 
+    pub fn get_metadata_for_dir(&self, parent_dir: &str) -> Result<HashMap<String, FileRecord>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT f.id, f.path, f.name, f.parent_dir, f.drive, f.ext, f.category,
+                        f.is_dir, f.size_bytes, f.modified_ts, f.created_ts,
+                        v.duration_sec, v.width, v.height, v.codec, v.fps, v.bitrate_kbps,
+                        v.thumb_path, v.probe_status
+                 FROM files f
+                 LEFT JOIN videos v ON v.file_id = f.id
+                 WHERE f.parent_dir = ?1 COLLATE NOCASE",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let rows = stmt
+            .query_map(params![parent_dir], map_file_row)
+            .map_err(|e| e.to_string())?;
+
+        let mut map = HashMap::new();
+        for r in rows {
+            let rec = r.map_err(|e| e.to_string())?;
+            map.insert(rec.path.to_ascii_lowercase(), rec);
+        }
+        Ok(map)
+    }
+
+    pub fn list_children_from_index(&self, parent_dir: &str) -> Result<Vec<FileRecord>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT f.id, f.path, f.name, f.parent_dir, f.drive, f.ext, f.category,
+                        f.is_dir, f.size_bytes, f.modified_ts, f.created_ts,
+                        v.duration_sec, v.width, v.height, v.codec, v.fps, v.bitrate_kbps,
+                        v.thumb_path, v.probe_status
+                 FROM files f
+                 LEFT JOIN videos v ON v.file_id = f.id
+                 WHERE f.parent_dir = ?1 COLLATE NOCASE",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let rows = stmt
+            .query_map(params![parent_dir], map_file_row)
+            .map_err(|e| e.to_string())?;
+
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn has_indexed_files_in_folder(&self, folder: &str) -> bool {
+        let clean = folder.trim().trim_end_matches(['\\', '/']);
+        if clean.is_empty() {
+            return false;
+        }
+        let sep = if clean.contains('\\') || clean.ends_with(':') {
+            '\\'
+        } else {
+            '/'
+        };
+        let exact = if clean.ends_with(':') {
+            format!("{}{}", clean, sep)
+        } else {
+            clean.to_string()
+        };
+        let prefix = format!("{}{}%", clean, sep);
+        self.conn
+            .query_row(
+                "SELECT 1 FROM files WHERE parent_dir = ?1 COLLATE NOCASE OR parent_dir LIKE ?2 COLLATE NOCASE LIMIT 1",
+                params![exact, prefix],
+                |_| Ok(1i64),
+            )
+            .is_ok()
+    }
+
+    pub fn rename_path(
+        &mut self,
+        old_path: &str,
+        new_path: &str,
+        new_name: &str,
+        new_ext: &str,
+        new_category: &str,
+    ) -> Result<(), String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE files SET path = ?1, name = ?2, ext = ?3, category = ?4 WHERE path = ?5 COLLATE NOCASE",
+            params![new_path, new_name, new_ext, new_category, old_path],
+        )
+        .map_err(|e| e.to_string())?;
+
+        let sep = if old_path.contains('\\') { '\\' } else { '/' };
+        let old_prefix = format!("{}{}", old_path.trim_end_matches(['\\', '/']), sep);
+        let new_prefix = format!("{}{}", new_path.trim_end_matches(['\\', '/']), sep);
+        let like_pattern = format!("{}%", old_prefix);
+
+        let mut updates: Vec<(i64, String, String)> = Vec::new();
+        {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT id, path, parent_dir FROM files
+                     WHERE path LIKE ?1 COLLATE NOCASE OR parent_dir = ?2 COLLATE NOCASE OR parent_dir LIKE ?1 COLLATE NOCASE",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![like_pattern, old_path], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let (id, p, pd) = row.map_err(|e| e.to_string())?;
+                let updated_p = replace_ci_prefix(&p, &old_prefix, &new_prefix);
+                let updated_pd = if pd.eq_ignore_ascii_case(old_path) {
+                    new_path.to_string()
+                } else {
+                    replace_ci_prefix(&pd, &old_prefix, &new_prefix)
+                };
+                updates.push((id, updated_p, updated_pd));
+            }
+        }
+
+        if !updates.is_empty() {
+            let mut upd = tx
+                .prepare("UPDATE files SET path = ?1, parent_dir = ?2 WHERE id = ?3")
+                .map_err(|e| e.to_string())?;
+            for (id, p, pd) in updates {
+                upd.execute(params![p, pd, id]).map_err(|e| e.to_string())?;
+            }
+        }
+
+        tx.commit().map_err(|e| e.to_string())
+    }
+
     pub fn search(&self, q: &SearchQuery) -> Result<Vec<FileRecord>, String> {
         let mut sql = String::from(
             "SELECT f.id, f.path, f.name, f.parent_dir, f.drive, f.ext, f.category,
@@ -257,6 +395,12 @@ impl Database {
             }
             if let Some(rest) = lower.strip_prefix("size:") {
                 if let Some(clause) = parse_size_clause(rest) {
+                    sql.push_str(&clause);
+                    continue;
+                }
+            }
+            if let Some(rest) = lower.strip_prefix("date:") {
+                if let Some(clause) = parse_date_clause(rest, chrono::Utc::now().timestamp()) {
                     sql.push_str(&clause);
                     continue;
                 }
@@ -662,7 +806,18 @@ pub fn tokenize_search_text(input: &str) -> Vec<String> {
     tokens
 }
 
-fn map_kind_filter(raw: &str) -> Option<&'static str> {
+fn replace_ci_prefix(input: &str, old_prefix: &str, new_prefix: &str) -> String {
+    if input.len() >= old_prefix.len()
+        && input.is_char_boundary(old_prefix.len())
+        && input[..old_prefix.len()].eq_ignore_ascii_case(old_prefix)
+    {
+        format!("{}{}", new_prefix, &input[old_prefix.len()..])
+    } else {
+        input.to_string()
+    }
+}
+
+pub fn map_kind_filter(raw: &str) -> Option<&'static str> {
     match raw.trim() {
         "video" | "videos" => Some("video"),
         "image" | "images" | "photo" | "photos" | "pic" | "pics" => Some("image"),
@@ -675,42 +830,48 @@ fn map_kind_filter(raw: &str) -> Option<&'static str> {
     }
 }
 
-fn parse_size_clause(raw: &str) -> Option<String> {
+pub fn parse_date_range(raw: &str, now_ts: i64) -> Option<(i64, Option<i64>)> {
+    use chrono::{Local, TimeZone};
+    let s = raw.trim().to_ascii_lowercase();
+    let local_now = Local.timestamp_opt(now_ts, 0).single()?;
+    let today_start = local_now
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .and_then(|dt| Local.from_local_datetime(&dt).single())
+        .map(|dt| dt.timestamp())
+        .unwrap_or_else(|| now_ts - 86_400);
+
+    match s.as_str() {
+        "today" => Some((today_start, None)),
+        "yesterday" => Some((today_start - 86_400, Some(today_start))),
+        "week" | "thisweek" => Some((now_ts - 7 * 86_400, None)),
+        "month" | "thismonth" => Some((now_ts - 30 * 86_400, None)),
+        "year" | "thisyear" => Some((now_ts - 365 * 86_400, None)),
+        _ => None,
+    }
+}
+
+fn parse_date_clause(raw: &str, now_ts: i64) -> Option<String> {
+    let (start_ts, end_opt) = parse_date_range(raw, now_ts)?;
+    match end_opt {
+        Some(end_ts) => Some(format!(
+            " AND f.modified_ts >= {} AND f.modified_ts < {}",
+            start_ts, end_ts
+        )),
+        None => Some(format!(" AND f.modified_ts >= {}", start_ts)),
+    }
+}
+
+pub fn parse_size_condition(raw: &str) -> Option<(&'static str, i64, Option<i64>)> {
     let s = raw.trim();
     match s {
-        "empty" => return Some(" AND f.is_dir = 0 AND f.size_bytes = 0".to_string()),
-        "tiny" => {
-            return Some(
-                " AND f.is_dir = 0 AND f.size_bytes > 0 AND f.size_bytes <= 1048576".to_string(),
-            )
-        }
-        "small" => {
-            return Some(
-                " AND f.is_dir = 0 AND f.size_bytes > 1048576 AND f.size_bytes <= 10485760"
-                    .to_string(),
-            )
-        }
-        "medium" => {
-            return Some(
-                " AND f.is_dir = 0 AND f.size_bytes > 10485760 AND f.size_bytes <= 104857600"
-                    .to_string(),
-            )
-        }
-        "large" => {
-            return Some(
-                " AND f.is_dir = 0 AND f.size_bytes > 104857600 AND f.size_bytes <= 1073741824"
-                    .to_string(),
-            )
-        }
-        "huge" => {
-            return Some(
-                " AND f.is_dir = 0 AND f.size_bytes > 1073741824 AND f.size_bytes <= 4294967296"
-                    .to_string(),
-            )
-        }
-        "gigantic" => {
-            return Some(" AND f.is_dir = 0 AND f.size_bytes > 4294967296".to_string())
-        }
+        "empty" => return Some(("=", 0, None)),
+        "tiny" => return Some(("range", 1, Some(1_048_576))),
+        "small" => return Some(("range", 1_048_577, Some(10_485_760))),
+        "medium" => return Some(("range", 10_485_761, Some(104_857_600))),
+        "large" => return Some(("range", 104_857_601, Some(1_073_741_824))),
+        "huge" => return Some(("range", 1_073_741_825, Some(4_294_967_296))),
+        "gigantic" => return Some((">", 4_294_967_296, None)),
         _ => {}
     }
 
@@ -748,7 +909,20 @@ fn parse_size_clause(raw: &str) -> Option<String> {
     };
 
     let bytes = (val * mult).round() as i64;
-    Some(format!(" AND f.is_dir = 0 AND f.size_bytes {} {}", op, bytes))
+    Some((op, bytes, None))
+}
+
+fn parse_size_clause(raw: &str) -> Option<String> {
+    let (op, low, high) = parse_size_condition(raw)?;
+    if op == "range" {
+        if let Some(hi) = high {
+            return Some(format!(
+                " AND f.is_dir = 0 AND f.size_bytes >= {} AND f.size_bytes <= {}",
+                low, hi
+            ));
+        }
+    }
+    Some(format!(" AND f.is_dir = 0 AND f.size_bytes {} {}", op, low))
 }
 
 #[cfg(test)]
@@ -843,5 +1017,78 @@ mod tests {
         let res = db.search(&q).unwrap();
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].name, "vacation clip.mp4");
+    }
+
+    #[test]
+    fn metadata_children_rename_and_date_search_work() {
+        let mut db = open_memory_db();
+        let now = chrono::Utc::now().timestamp();
+        let batch = vec![
+            (
+                r"E:\Videos".to_string(),
+                "Videos".to_string(),
+                r"E:\".to_string(),
+                "E:".to_string(),
+                "".to_string(),
+                "folder".to_string(),
+                true,
+                0,
+                now - 10,
+                now - 10,
+                now,
+            ),
+            (
+                r"E:\Videos\recent.mp4".to_string(),
+                "recent.mp4".to_string(),
+                r"E:\Videos".to_string(),
+                "E:".to_string(),
+                "mp4".to_string(),
+                "video".to_string(),
+                false,
+                5_000_000,
+                now - 10,
+                now - 10,
+                now,
+            ),
+            (
+                r"E:\Videos\old.mp4".to_string(),
+                "old.mp4".to_string(),
+                r"E:\Videos".to_string(),
+                "E:".to_string(),
+                "mp4".to_string(),
+                "video".to_string(),
+                false,
+                5_000_000,
+                now - 400 * 86_400,
+                now - 400 * 86_400,
+                now,
+            ),
+        ];
+        db.upsert_file_batch(&batch).unwrap();
+
+        let meta = db.get_metadata_for_dir(r"E:\Videos").unwrap();
+        assert_eq!(meta.len(), 2);
+        assert!(meta.contains_key(r"e:\videos\recent.mp4"));
+
+        let children = db.list_children_from_index(r"E:\Videos").unwrap();
+        assert_eq!(children.len(), 2);
+        assert!(db.has_indexed_files_in_folder(r"E:\Videos"));
+
+        let mut q = SearchQuery::default();
+        q.text = "date:week".to_string();
+        let res = db.search(&q).unwrap();
+        assert_eq!(res.len(), 2); // Videos folder + recent.mp4
+
+        db.rename_path(
+            r"E:\Videos",
+            r"E:\Clips",
+            "Clips",
+            "",
+            "folder",
+        )
+        .unwrap();
+        let moved_children = db.list_children_from_index(r"E:\Clips").unwrap();
+        assert_eq!(moved_children.len(), 2);
+        assert!(moved_children.iter().any(|c| c.path == r"E:\Clips\recent.mp4"));
     }
 }

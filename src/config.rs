@@ -20,6 +20,10 @@ fn default_group_by() -> GroupBy {
     GroupBy::None
 }
 
+fn default_pinned_folders() -> Vec<String> {
+    Vec::new()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     /// Where Hanap stores its SQLite database and thumbnail cache.
@@ -35,6 +39,18 @@ pub struct AppConfig {
     /// Show or hide the Windows-style right Preview Pane (Alt+P).
     #[serde(default = "default_true")]
     pub show_preview_pane: bool,
+    /// Show or hide the Windows-style left Navigation Pane.
+    #[serde(default = "default_true")]
+    pub show_nav_pane: bool,
+    /// Show hidden and system files while browsing folders.
+    #[serde(default)]
+    pub show_hidden_files: bool,
+    /// Show file name extensions (e.g. .mp4, .txt).
+    #[serde(default = "default_true")]
+    pub show_file_extensions: bool,
+    /// User-pinned Quick Access folders.
+    #[serde(default = "default_pinned_folders")]
+    pub pinned_folders: Vec<String>,
     /// Thumbnail zoom multiplier (Ctrl + Mouse Wheel or toolbar slider).
     #[serde(default = "default_thumb_scale")]
     pub thumb_scale: f32,
@@ -63,6 +79,10 @@ impl Default for AppConfig {
             drives: default_drives,
             view_mode: ViewMode::Details,
             show_preview_pane: true,
+            show_nav_pane: true,
+            show_hidden_files: false,
+            show_file_extensions: true,
+            pinned_folders: Vec::new(),
             thumb_scale: 1.0,
             group_by: GroupBy::None,
             column_specs: default_column_specs(),
