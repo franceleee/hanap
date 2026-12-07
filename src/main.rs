@@ -7,6 +7,7 @@ mod duplicates;
 mod flourish;
 mod models;
 mod scanner;
+mod theme;
 mod thumbs;
 mod util;
 mod video;

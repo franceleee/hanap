@@ -13,9 +13,6 @@ use crate::models::{BgEvent, FileRecord};
 use crate::scanner::build_index_tuple;
 use crate::util::{classify_extension, extract_drive_label};
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriveKind {
     Fixed,
