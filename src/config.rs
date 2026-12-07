@@ -52,6 +52,9 @@ pub struct AppConfig {
     /// Show file name extensions (e.g. .mp4, .txt).
     #[serde(default = "default_true")]
     pub show_file_extensions: bool,
+    /// Show Windows-style selection checkboxes on items.
+    #[serde(default)]
+    pub show_item_checkboxes: bool,
     /// User-pinned Quick Access folders.
     #[serde(default = "default_pinned_folders")]
     pub pinned_folders: Vec<String>,
@@ -89,6 +92,7 @@ impl Default for AppConfig {
             show_nav_pane: true,
             show_hidden_files: false,
             show_file_extensions: true,
+            show_item_checkboxes: false,
             pinned_folders: Vec::new(),
             thumb_scale: 1.0,
             group_by: GroupBy::None,

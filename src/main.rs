@@ -22,6 +22,15 @@ fn main() -> eframe::Result<()> {
         .map(|s| s.trim().trim_matches('"').to_string())
         .filter(|s| !s.is_empty());
 
+    // Pass Windows shell CLSID / special folders (e.g. Control Panel, Recycle Bin) straight to Explorer
+    if let Some(ref arg) = initial_folder {
+        let lower = arg.to_ascii_lowercase();
+        if arg.starts_with("::") || lower.starts_with("shell:") {
+            let _ = std::process::Command::new("explorer.exe").arg(arg).spawn();
+            return Ok(());
+        }
+    }
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Hanap — Fast File & Video Search")

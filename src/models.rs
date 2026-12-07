@@ -449,6 +449,24 @@ pub struct SqlQueryResult {
     pub elapsed_ms: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictResolution {
+    Replace,
+    Skip,
+    KeepBoth,
+}
+
+#[derive(Debug, Clone)]
+pub struct FileTransferProgress {
+    pub op_label: String,
+    pub current_name: String,
+    pub items_done: usize,
+    pub items_total: usize,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub bytes_per_sec: f64,
+}
+
 #[derive(Debug, Clone)]
 pub enum BgEvent {
     ScanProgress {
@@ -483,6 +501,13 @@ pub enum BgEvent {
         message: String,
         dest_dir: String,
     },
+    FileTransferTick(FileTransferProgress),
+    FileTransferFinished {
+        message: String,
+        dest_dir: String,
+        moved_pairs: Vec<(String, String)>,
+    },
+    ActiveDirChanged,
     LiveSearchResults {
         tab_id: usize,
         generation: u64,

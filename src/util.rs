@@ -261,3 +261,78 @@ pub fn is_windows_context_menu_installed() -> bool {
     ])
     .unwrap_or(false)
 }
+
+pub fn open_recycle_bin() -> Result<(), String> {
+    if cfg!(windows) {
+        Command::new("explorer.exe")
+            .arg("shell:RecycleBinFolder")
+            .spawn()
+            .map_err(|e| format!("Could not open Recycle Bin: {}", e))?;
+        Ok(())
+    } else {
+        Err("Recycle Bin is only available on Windows.".to_string())
+    }
+}
+
+/// Sets Hanap as the per-user default handler for folders and drives (no admin required).
+/// Special CLSIDs (`::{...}` / `shell:`) are passed back to explorer.exe in `main.rs`.
+pub fn install_default_file_manager() -> Result<String, String> {
+    if !cfg!(windows) {
+        return Err("Default File Manager integration is only available on Windows.".to_string());
+    }
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("Could not find hanap.exe path: {}", e))?
+        .to_string_lossy()
+        .to_string();
+
+    let cmd_val = format!("\"{}\" \"%1\"", exe);
+    for class in ["Directory", "Drive"] {
+        let shell_key = format!(r"HKCU\Software\Classes\{}\shell", class);
+        let open_key = format!(r"{}\open", shell_key);
+        let cmd_key = format!(r"{}\command", open_key);
+
+        run_reg(&["add", &shell_key, "/ve", "/d", "open", "/f"])?;
+        run_reg(&["add", &open_key, "/ve", "/d", "Open in Hanap", "/f"])?;
+        run_reg(&["add", &cmd_key, "/ve", "/d", &cmd_val, "/f"])?;
+        run_reg(&["add", &cmd_key, "/v", "DelegateExecute", "/d", "", "/f"])?;
+    }
+
+    Ok("Hanap is now set as your default handler for folders and drives.".to_string())
+}
+
+pub fn restore_windows_explorer_default() -> Result<String, String> {
+    if !cfg!(windows) {
+        return Err("Default File Manager integration is only available on Windows.".to_string());
+    }
+    for class in ["Directory", "Drive"] {
+        let shell_key = format!(r"HKCU\Software\Classes\{}\shell", class);
+        let open_key = format!(r"{}\open", shell_key);
+        let _ = run_reg(&["delete", &shell_key, "/ve", "/f"]);
+        let _ = run_reg(&["delete", &open_key, "/f"]);
+    }
+    Ok("Restored Windows Explorer as default handler for folders and drives.".to_string())
+}
+
+pub fn is_default_file_manager_installed() -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let mut cmd = Command::new("reg");
+    cmd.args([
+        "query",
+        r"HKCU\Software\Classes\Directory\shell\open\command",
+        "/ve",
+    ]);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let Ok(out) = cmd.output() else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+    text.contains("hanap")
+}

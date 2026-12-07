@@ -1,17 +1,29 @@
 use std::cmp::Ordering;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::Arc;
 use std::thread;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crossbeam_channel::Sender;
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use walkdir::WalkDir;
 
 use crate::db::Database;
-use crate::models::{BgEvent, FileRecord};
+use crate::models::{BgEvent, ConflictResolution, FileRecord, FileTransferProgress};
 use crate::scanner::build_index_tuple;
 use crate::util::{classify_extension, extract_drive_label};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriveKind {
@@ -662,25 +674,6 @@ fn unique_dest_path(dest_dir: &Path, file_name: &str) -> PathBuf {
     copy_path
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<usize, String> {
-    fs::create_dir_all(dst).map_err(|e| format!("Create dir failed ({}): {}", dst.display(), e))?;
-    let mut count = 1usize;
-    let entries = fs::read_dir(src).map_err(|e| format!("Read dir failed ({}): {}", src.display(), e))?;
-    for entry_res in entries {
-        let entry = entry_res.map_err(|e| e.to_string())?;
-        let s_path = entry.path();
-        let d_path = dst.join(entry.file_name());
-        if s_path.is_dir() {
-            count += copy_dir_recursive(&s_path, &d_path)?;
-        } else {
-            fs::copy(&s_path, &d_path)
-                .map_err(|e| format!("Copy failed ({}): {}", s_path.display(), e))?;
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
 fn is_same_or_descendant(src_dir: &Path, dest_dir: &Path) -> bool {
     let s = normalize_windows_path(&src_dir.to_string_lossy()).to_ascii_lowercase();
     let d = normalize_windows_path(&dest_dir.to_string_lossy()).to_ascii_lowercase();
@@ -695,31 +688,198 @@ fn is_same_or_descendant(src_dir: &Path, dest_dir: &Path) -> bool {
     d.starts_with(&prefix)
 }
 
-pub fn copy_or_move_paths_in_background(
+pub fn detect_transfer_conflicts(
+    sources: &[String],
+    dest_dir: &Path,
+    is_cut: bool,
+) -> Vec<String> {
+    let mut conflicts = Vec::new();
+    let dest_norm = normalize_windows_path(&dest_dir.to_string_lossy());
+    for src_str in sources {
+        let src = Path::new(src_str);
+        if !src.exists() {
+            continue;
+        }
+        let Some(name_os) = src.file_name() else {
+            continue;
+        };
+        if src.is_dir() && is_same_or_descendant(src, dest_dir) {
+            continue;
+        }
+        if is_cut {
+            if let Some(src_parent) = src.parent() {
+                if normalize_windows_path(&src_parent.to_string_lossy())
+                    .eq_ignore_ascii_case(&dest_norm)
+                {
+                    continue;
+                }
+            }
+        }
+        let target = dest_dir.join(name_os);
+        if target.exists() {
+            conflicts.push(src_str.clone());
+        }
+    }
+    conflicts
+}
+
+fn calc_total_transfer_bytes(sources: &[String]) -> u64 {
+    let mut total = 0u64;
+    for s in sources {
+        let p = Path::new(s);
+        if !p.exists() {
+            continue;
+        }
+        if p.is_file() {
+            if let Ok(m) = fs::metadata(p) {
+                total = total.saturating_add(m.len());
+            }
+        } else if p.is_dir() {
+            for entry in WalkDir::new(p).into_iter().flatten() {
+                if entry.file_type().is_file() {
+                    if let Ok(m) = entry.metadata() {
+                        total = total.saturating_add(m.len());
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+struct TransferCtx<'a> {
+    op_label: &'a str,
+    items_done: usize,
+    items_total: usize,
+    bytes_done: u64,
+    bytes_total: u64,
+    started: Instant,
+    last_emit: Instant,
+    cancel: &'a AtomicBool,
+    tx: &'a Sender<BgEvent>,
+}
+
+impl<'a> TransferCtx<'a> {
+    fn maybe_emit(&mut self, current_name: &str, force: bool) {
+        if force || self.last_emit.elapsed() >= Duration::from_millis(90) {
+            let elapsed = self.started.elapsed().as_secs_f64().max(0.001);
+            let bps = self.bytes_done as f64 / elapsed;
+            let _ = self.tx.send(BgEvent::FileTransferTick(FileTransferProgress {
+                op_label: self.op_label.to_string(),
+                current_name: current_name.to_string(),
+                items_done: self.items_done,
+                items_total: self.items_total,
+                bytes_done: self.bytes_done,
+                bytes_total: self.bytes_total,
+                bytes_per_sec: bps,
+            }));
+            self.last_emit = Instant::now();
+        }
+    }
+}
+
+fn stream_copy_file(src: &Path, dst: &Path, tctx: &mut TransferCtx<'_>) -> Result<(), String> {
+    let mut reader =
+        fs::File::open(src).map_err(|e| format!("Open failed ({}): {}", src.display(), e))?;
+    let mut writer =
+        fs::File::create(dst).map_err(|e| format!("Create failed ({}): {}", dst.display(), e))?;
+    let name = src
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let mut buf = vec![0u8; 256 * 1024];
+
+    loop {
+        if tctx.cancel.load(AtomicOrdering::Relaxed) {
+            let _ = fs::remove_file(dst);
+            return Err("Transfer cancelled by user.".to_string());
+        }
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Read failed ({}): {}", name, e))?;
+        if n == 0 {
+            break;
+        }
+        writer
+            .write_all(&buf[..n])
+            .map_err(|e| format!("Write failed ({}): {}", name, e))?;
+        tctx.bytes_done = tctx.bytes_done.saturating_add(n as u64);
+        tctx.maybe_emit(&name, false);
+    }
+    Ok(())
+}
+
+fn stream_copy_dir_recursive(
+    src: &Path,
+    dst: &Path,
+    tctx: &mut TransferCtx<'_>,
+) -> Result<(), String> {
+    fs::create_dir_all(dst)
+        .map_err(|e| format!("Create dir failed ({}): {}", dst.display(), e))?;
+    let entries = fs::read_dir(src)
+        .map_err(|e| format!("Read dir failed ({}): {}", src.display(), e))?;
+    for entry_res in entries {
+        if tctx.cancel.load(AtomicOrdering::Relaxed) {
+            return Err("Transfer cancelled by user.".to_string());
+        }
+        let entry = entry_res.map_err(|e| e.to_string())?;
+        let s_path = entry.path();
+        let d_path = dst.join(entry.file_name());
+        if s_path.is_dir() {
+            stream_copy_dir_recursive(&s_path, &d_path, tctx)?;
+        } else {
+            stream_copy_file(&s_path, &d_path, tctx)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn run_file_transfer_in_background(
     sources: Vec<String>,
     dest_dir: PathBuf,
     is_cut: bool,
+    resolutions: HashMap<String, ConflictResolution>,
+    cancel: Arc<AtomicBool>,
     db_path: PathBuf,
     tx: Sender<BgEvent>,
 ) {
     thread::spawn(move || {
+        let dest_norm = normalize_windows_path(&dest_dir.to_string_lossy());
         if !dest_dir.exists() || !dest_dir.is_dir() {
-            let _ = tx.send(BgEvent::StatusMessage(format!(
-                "Destination folder not found: {}",
-                dest_dir.display()
-            )));
+            let _ = tx.send(BgEvent::FileTransferFinished {
+                message: format!("Destination folder not found: {}", dest_dir.display()),
+                dest_dir: dest_norm,
+                moved_pairs: Vec::new(),
+            });
             return;
         }
 
-        let db = Database::open(&db_path).ok();
-        let mut db_mut = db;
-        let verb = if is_cut { "Moving" } else { "Copying" };
-        let total = sources.len();
+        let mut db_mut = Database::open(&db_path).ok();
+        let op_label = if is_cut { "Moving" } else { "Copying" };
+        let total_items = sources.len();
+        let bytes_total = calc_total_transfer_bytes(&sources);
+        let mut tctx = TransferCtx {
+            op_label,
+            items_done: 0,
+            items_total: total_items,
+            bytes_done: 0,
+            bytes_total,
+            started: Instant::now(),
+            last_emit: Instant::now() - Duration::from_secs(1),
+            cancel: &cancel,
+            tx: &tx,
+        };
+
         let mut ok_count = 0usize;
+        let mut moved_pairs: Vec<(String, String)> = Vec::new();
         let mut last_err: Option<String> = None;
         let now = chrono::Utc::now().timestamp();
 
         for (idx, src_str) in sources.iter().enumerate() {
+            if cancel.load(AtomicOrdering::Relaxed) {
+                last_err = Some("Transfer cancelled by user.".to_string());
+                break;
+            }
             let src = PathBuf::from(src_str);
             if !src.exists() {
                 last_err = Some(format!("Source missing: {}", src_str));
@@ -731,56 +891,92 @@ pub fn copy_or_move_paths_in_background(
             let name = name_os.to_string_lossy().to_string();
 
             if src.is_dir() && is_same_or_descendant(&src, &dest_dir) {
-                last_err = Some(format!("Cannot {} '{}' into itself.", verb.to_lowercase(), name));
+                last_err = Some(format!(
+                    "Cannot {} '{}' into itself.",
+                    op_label.to_lowercase(),
+                    name
+                ));
                 continue;
             }
 
-            let _ = tx.send(BgEvent::FileOpProgress(format!(
-                "{} '{}' ({}/{})...",
-                verb,
-                name,
-                idx + 1,
-                total
-            )));
-
-            // Moving into the exact same parent directory is a no-op
             if is_cut {
                 if let Some(src_parent) = src.parent() {
                     if normalize_windows_path(&src_parent.to_string_lossy())
-                        .eq_ignore_ascii_case(&normalize_windows_path(&dest_dir.to_string_lossy()))
+                        .eq_ignore_ascii_case(&dest_norm)
                     {
                         continue;
                     }
                 }
             }
 
-            let target = unique_dest_path(&dest_dir, &name);
+            tctx.items_done = idx;
+            tctx.maybe_emit(&name, true);
+
+            let direct_target = dest_dir.join(&name);
+            let target = if direct_target.exists() {
+                match resolutions
+                    .get(src_str)
+                    .copied()
+                    .unwrap_or(ConflictResolution::KeepBoth)
+                {
+                    ConflictResolution::Skip => {
+                        tctx.items_done = idx + 1;
+                        continue;
+                    }
+                    ConflictResolution::Replace => {
+                        if let Err(e) = permanent_delete(&direct_target) {
+                            last_err = Some(e);
+                            continue;
+                        }
+                        if let Some(ref d) = db_mut {
+                            let _ = d.delete_by_path(&normalize_windows_path(
+                                &direct_target.to_string_lossy(),
+                            ));
+                        }
+                        direct_target
+                    }
+                    ConflictResolution::KeepBoth => unique_dest_path(&dest_dir, &name),
+                }
+            } else {
+                direct_target
+            };
+
             let op_res: Result<(), String> = if is_cut {
                 match fs::rename(&src, &target) {
-                    Ok(()) => Ok(()),
+                    Ok(()) => {
+                        if src.is_file() {
+                            if let Ok(m) = fs::metadata(&target) {
+                                tctx.bytes_done = tctx.bytes_done.saturating_add(m.len());
+                            }
+                        }
+                        Ok(())
+                    }
                     Err(_) => {
-                        // Cross-drive move fallback: copy then remove
                         if src.is_dir() {
-                            copy_dir_recursive(&src, &target)
+                            stream_copy_dir_recursive(&src, &target, &mut tctx)
                                 .and_then(|_| fs::remove_dir_all(&src).map_err(|e| e.to_string()))
                         } else {
-                            fs::copy(&src, &target)
-                                .map_err(|e| e.to_string())
+                            stream_copy_file(&src, &target, &mut tctx)
                                 .and_then(|_| fs::remove_file(&src).map_err(|e| e.to_string()))
                         }
                     }
                 }
             } else if src.is_dir() {
-                copy_dir_recursive(&src, &target).map(|_| ())
+                stream_copy_dir_recursive(&src, &target, &mut tctx)
             } else {
-                fs::copy(&src, &target)
-                    .map(|_| ())
-                    .map_err(|e| format!("Copy failed ({}): {}", name, e))
+                stream_copy_file(&src, &target, &mut tctx)
             };
 
             match op_res {
                 Ok(()) => {
                     ok_count += 1;
+                    let target_norm = normalize_windows_path(&target.to_string_lossy());
+                    if is_cut {
+                        moved_pairs.push((
+                            normalize_windows_path(src_str),
+                            target_norm.clone(),
+                        ));
+                    }
                     if let Some(ref mut d) = db_mut {
                         if is_cut {
                             let _ = d.delete_by_path(src_str);
@@ -792,14 +988,19 @@ pub fn copy_or_move_paths_in_background(
                 }
                 Err(e) => {
                     last_err = Some(e);
+                    if cancel.load(AtomicOrdering::Relaxed) {
+                        break;
+                    }
                 }
             }
+            tctx.items_done = idx + 1;
+            tctx.maybe_emit(&name, true);
         }
 
         let msg = if let Some(err) = last_err {
             if ok_count > 0 {
                 format!(
-                    "{} {} item(s) completed with warning: {}",
+                    "{} {} item(s) completed with notice: {}",
                     if is_cut { "Moved" } else { "Copied" },
                     ok_count,
                     err
@@ -816,11 +1017,316 @@ pub fn copy_or_move_paths_in_background(
             )
         };
 
+        let _ = tx.send(BgEvent::FileTransferFinished {
+            message: msg,
+            dest_dir: dest_norm,
+            moved_pairs,
+        });
+    });
+}
+
+pub fn open_with_dialog(path: &str) -> Result<(), String> {
+    if cfg!(windows) {
+        std::process::Command::new("rundll32.exe")
+            .args(["shell32.dll,OpenAs_RunDLL", path])
+            .spawn()
+            .map_err(|e| format!("Could not open 'Open with': {}", e))?;
+        Ok(())
+    } else {
+        Err("'Open with' dialog is only available on Windows.".to_string())
+    }
+}
+
+fn make_quiet_ps(script: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+pub fn compress_to_zip_in_background(
+    sources: Vec<String>,
+    dest_dir: PathBuf,
+    tx: Sender<BgEvent>,
+) {
+    thread::spawn(move || {
+        if sources.is_empty() {
+            return;
+        }
+        let base_name = if sources.len() == 1 {
+            Path::new(&sources[0])
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Archive")
+                .to_string()
+        } else {
+            dest_dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Archive")
+                .to_string()
+        };
+        let zip_path = unique_dest_path(&dest_dir, &format!("{}.zip", base_name));
+        let _ = tx.send(BgEvent::FileOpProgress(format!(
+            "Compressing {} item(s) to {}...",
+            sources.len(),
+            zip_path
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default()
+        )));
+
+        let quoted_srcs: Vec<String> = sources
+            .iter()
+            .map(|s| format!("'{}'", s.replace('\'', "''")))
+            .collect();
+        let zip_escaped = zip_path.to_string_lossy().replace('\'', "''");
+        let ps = format!(
+            "Compress-Archive -LiteralPath @({}) -DestinationPath '{}' -Force",
+            quoted_srcs.join(", "),
+            zip_escaped
+        );
+
+        let msg = match make_quiet_ps(&ps).output() {
+            Ok(out) if out.status.success() => format!(
+                "Created archive {}",
+                zip_path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            ),
+            Ok(out) => format!(
+                "Compress failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            Err(e) => format!("Compress failed: {}", e),
+        };
+
         let _ = tx.send(BgEvent::FileOpFinished {
             message: msg,
             dest_dir: normalize_windows_path(&dest_dir.to_string_lossy()),
         });
     });
+}
+
+pub fn extract_zip_in_background(zip_path: String, tx: Sender<BgEvent>) {
+    thread::spawn(move || {
+        let p = Path::new(&zip_path);
+        let parent = p.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+        let stem = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Extracted");
+        let out_dir = unique_dest_path(&parent, stem);
+
+        let _ = tx.send(BgEvent::FileOpProgress(format!(
+            "Extracting {}...",
+            p.file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default()
+        )));
+
+        let zip_esc = zip_path.replace('\'', "''");
+        let out_esc = out_dir.to_string_lossy().replace('\'', "''");
+        let ps = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            zip_esc, out_esc
+        );
+
+        let msg = match make_quiet_ps(&ps).output() {
+            Ok(out) if out.status.success() => {
+                format!("Extracted to {}", out_dir.display())
+            }
+            Ok(out) => format!(
+                "Extract failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            Err(e) => format!("Extract failed: {}", e),
+        };
+
+        let _ = tx.send(BgEvent::FileOpFinished {
+            message: msg,
+            dest_dir: normalize_windows_path(&parent.to_string_lossy()),
+        });
+    });
+}
+
+pub fn create_shortcut_in_dir(target_path: &str, dest_dir: &Path) -> Result<PathBuf, String> {
+    if !cfg!(windows) {
+        return Err("Shortcuts (.lnk) are only supported on Windows.".to_string());
+    }
+    let tp = Path::new(target_path);
+    let stem = tp
+        .file_stem()
+        .or_else(|| tp.file_name())
+        .and_then(|s| s.to_str())
+        .unwrap_or("Item");
+    let mut candidate = dest_dir.join(format!("{} - Shortcut.lnk", stem));
+    let mut n = 2usize;
+    while candidate.exists() {
+        candidate = dest_dir.join(format!("{} - Shortcut ({}).lnk", stem, n));
+        n += 1;
+    }
+
+    let lnk_esc = candidate.to_string_lossy().replace('\'', "''");
+    let tgt_esc = target_path.replace('\'', "''");
+    let work_esc = tp
+        .parent()
+        .map(|p| p.to_string_lossy().replace('\'', "''"))
+        .unwrap_or_default();
+    let ps = format!(
+        "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('{}'); $s.TargetPath = '{}'; if ('{}') {{ $s.WorkingDirectory = '{}' }}; $s.Save()",
+        lnk_esc, tgt_esc, work_esc, work_esc
+    );
+
+    let out = make_quiet_ps(&ps)
+        .output()
+        .map_err(|e| format!("Create shortcut failed: {}", e))?;
+    if out.status.success() && candidate.exists() {
+        Ok(candidate)
+    } else {
+        Err(format!(
+            "Create shortcut failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+pub fn autocomplete_folder_paths(raw: &str, show_hidden: bool) -> Vec<String> {
+    let trimmed = raw.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let norm = if cfg!(windows) {
+        trimmed.replace('/', "\\")
+    } else {
+        trimmed.to_string()
+    };
+
+    let (parent_dir, prefix) = if norm.ends_with('\\') || norm.ends_with('/') {
+        (PathBuf::from(&norm), String::new())
+    } else {
+        let p = Path::new(&norm);
+        let par = p.parent().map(|x| x.to_path_buf()).unwrap_or_default();
+        let pref = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        (par, pref)
+    };
+
+    if parent_dir.as_os_str().is_empty() || !parent_dir.is_dir() {
+        return Vec::new();
+    }
+
+    let mut matches = Vec::new();
+    for (name, full_path) in list_subdirectories(&parent_dir, show_hidden) {
+        if prefix.is_empty() || name.to_ascii_lowercase().starts_with(&prefix) {
+            matches.push(full_path);
+            if matches.len() >= 12 {
+                break;
+            }
+        }
+    }
+    matches
+}
+
+pub fn is_text_previewable(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "txt"
+            | "md"
+            | "log"
+            | "json"
+            | "toml"
+            | "yaml"
+            | "yml"
+            | "xml"
+            | "csv"
+            | "ini"
+            | "cfg"
+            | "conf"
+            | "rs"
+            | "py"
+            | "js"
+            | "ts"
+            | "jsx"
+            | "tsx"
+            | "html"
+            | "css"
+            | "sql"
+            | "ps1"
+            | "bat"
+            | "cmd"
+            | "sh"
+            | "c"
+            | "cpp"
+            | "h"
+            | "hpp"
+            | "java"
+            | "go"
+            | "gitignore"
+            | "gitattributes"
+            | "env"
+    )
+}
+
+pub fn read_text_preview(path: &Path, max_bytes: usize) -> Option<(String, bool)> {
+    let mut f = fs::File::open(path).ok()?;
+    let mut buf = vec![0u8; max_bytes + 1];
+    let n = f.read(&mut buf).ok()?;
+    buf.truncate(n);
+    let truncated = buf.len() > max_bytes;
+    if truncated {
+        buf.truncate(max_bytes);
+    }
+    if buf.contains(&0) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&buf).to_string();
+    Some((text, truncated))
+}
+
+pub fn watch_single_folder(dir: &Path, tx: Sender<BgEvent>) -> Option<RecommendedWatcher> {
+    if !dir.exists() || !dir.is_dir() {
+        return None;
+    }
+    let (raw_tx, raw_rx) = crossbeam_channel::unbounded::<notify::Event>();
+    let mut watcher =
+        notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+            if let Ok(ev) = res {
+                let _ = raw_tx.send(ev);
+            }
+        })
+        .ok()?;
+
+    if watcher.watch(dir, RecursiveMode::NonRecursive).is_err() {
+        return None;
+    }
+
+    thread::spawn(move || {
+        while let Ok(ev) = raw_rx.recv() {
+            let relevant = matches!(
+                ev.kind,
+                EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)
+            );
+            if !relevant {
+                continue;
+            }
+            // Coalesce rapid bursts over ~200ms
+            thread::sleep(Duration::from_millis(200));
+            while raw_rx.try_recv().is_ok() {}
+            if tx.send(BgEvent::ActiveDirChanged).is_err() {
+                break;
+            }
+        }
+    });
+
+    Some(watcher)
 }
 
 pub fn open_properties_dialog(path: &str) -> Result<(), String> {
@@ -1115,6 +1621,83 @@ mod tests {
             "Renamed Folder"
         );
         assert!(rename_entry(&f1, "bad:name").is_err());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn conflicts_autocomplete_text_preview_and_transfer_work() {
+        let base = std::env::temp_dir().join(format!(
+            "hanap_win_fs_ext_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let src_dir = base.join("src");
+        let dst_dir = base.join("dst");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+        fs::create_dir_all(base.join("AlphaFolder")).unwrap();
+        fs::create_dir_all(base.join("BetaFolder")).unwrap();
+
+        let src_a = src_dir.join("hello.txt");
+        let src_b = src_dir.join("second.txt");
+        fs::write(&src_a, b"new content").unwrap();
+        fs::write(&src_b, b"second content").unwrap();
+        fs::write(dst_dir.join("hello.txt"), b"old content").unwrap();
+
+        // Autocomplete
+        let prefix = format!("{}\\al", normalize_windows_path(&base.to_string_lossy()));
+        let sug = autocomplete_folder_paths(&prefix, false);
+        assert_eq!(sug.len(), 1);
+        assert!(sug[0].ends_with("AlphaFolder"));
+
+        // Text preview
+        assert!(is_text_previewable("rs"));
+        assert!(!is_text_previewable("mp4"));
+        let (preview, truncated) = read_text_preview(&src_a, 1024).unwrap();
+        assert_eq!(preview, "new content");
+        assert!(!truncated);
+
+        // Conflict detection + streaming transfer
+        let sources = vec![
+            src_a.to_string_lossy().to_string(),
+            src_b.to_string_lossy().to_string(),
+        ];
+        let conflicts = detect_transfer_conflicts(&sources, &dst_dir, false);
+        assert_eq!(conflicts.len(), 1);
+
+        let mut res = HashMap::new();
+        res.insert(sources[0].clone(), ConflictResolution::Replace);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let cancel = Arc::new(AtomicBool::new(false));
+        run_file_transfer_in_background(
+            sources,
+            dst_dir.clone(),
+            false,
+            res,
+            cancel,
+            base.join("test.db"),
+            tx,
+        );
+
+        let mut finished = false;
+        for _ in 0..50 {
+            if let Ok(BgEvent::FileTransferFinished { .. }) =
+                rx.recv_timeout(Duration::from_secs(2))
+            {
+                finished = true;
+                break;
+            }
+        }
+        assert!(finished);
+        assert_eq!(
+            fs::read_to_string(dst_dir.join("hello.txt")).unwrap(),
+            "new content"
+        );
+        assert_eq!(
+            fs::read_to_string(dst_dir.join("second.txt")).unwrap(),
+            "second content"
+        );
 
         let _ = fs::remove_dir_all(&base);
     }
