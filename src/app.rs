@@ -1131,10 +1131,7 @@ impl HanapApp {
                 } else {
                     col.id.label().to_string()
                 };
-                let resp = ui.add_sized(
-                    [col.width, 22.0],
-                    egui::Button::new(RichText::new(title).strong()).frame(false),
-                );
+                let resp = details_header_cell(ui, col.width, 22.0, &title);
                 if resp.clicked() {
                     clicked_sort = Some(col.id);
                 }
@@ -1252,6 +1249,7 @@ impl HanapApp {
 
     fn ui_choose_details_dialog(&mut self, ctx: &Context) {
         let mut open = self.show_choose_details;
+        let mut close_clicked = false;
         let mut changed = false;
 
         egui::Window::new("Choose Details")
@@ -1376,11 +1374,14 @@ impl HanapApp {
                 ui.add_space(6.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("OK").clicked() {
-                        open = false;
+                        close_clicked = true;
                     }
                 });
             });
 
+        if close_clicked {
+            open = false;
+        }
         if changed {
             let _ = self.config.save();
         }
@@ -1408,15 +1409,22 @@ impl HanapApp {
                                     break;
                                 }
                                 let rec = &self.search_tabs[self.active_search_tab].results[idx];
-                                let label = format!(
-                                    "{} {}",
-                                    category_icon(&rec.category),
-                                    truncate_str(&rec.name, 30)
-                                );
-                                let resp = ui.add_sized(
-                                    [col_w - 6.0, row_height],
-                                    egui::SelectableLabel::new(selected_id == Some(rec.id), label),
-                                );
+                                let is_sel = selected_id == Some(rec.id);
+                                let label =
+                                    format!("{} {}", category_icon(&rec.category), &rec.name);
+                                let resp = paint_aligned_cell(
+                                    ui,
+                                    Vec2::new(col_w - 6.0, row_height),
+                                    label,
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    if is_sel {
+                                        Some(Color32::from_rgb(38, 79, 120))
+                                    } else {
+                                        None
+                                    },
+                                    Some(Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
+                                )
+                                .on_hover_text(&rec.path);
                                 if resp.clicked() {
                                     actions.push(ItemAction::Select(rec.clone()));
                                 }
@@ -2369,12 +2377,51 @@ fn column_resizer(ui: &mut egui::Ui, width: &mut f32, min_w: f32, max_w: f32) ->
             egui::pos2(rect.center().x, rect.top() + 3.0),
             egui::pos2(rect.center().x, rect.bottom() - 3.0),
         ],
-        egui::Stroke::new(if hovered { 2.0 } else { 1.0 }, color),
+        egui::Stroke::new(if hovered { 2.0_f32 } else { 1.0_f32 }, color),
     );
     if resp.dragged() {
         *width = (*width + resp.drag_delta().x).clamp(min_w, max_w);
     }
     resp.drag_stopped()
+}
+
+/// Allocates a fixed-size clickable cell and renders left- or right-aligned text clipped to the cell width.
+fn paint_aligned_cell(
+    ui: &mut egui::Ui,
+    size: Vec2,
+    text: impl Into<egui::WidgetText>,
+    layout: egui::Layout,
+    base_fill: Option<Color32>,
+    hover_fill: Option<Color32>,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    if let Some(fill) = base_fill {
+        ui.painter().rect_filled(rect, 2.0, fill);
+    } else if resp.hovered() {
+        if let Some(fill) = hover_fill {
+            ui.painter().rect_filled(rect, 2.0, fill);
+        }
+    }
+    let text_rect = rect.shrink2(Vec2::new(4.0, 0.0));
+    ui.allocate_new_ui(
+        egui::UiBuilder::new().max_rect(text_rect).layout(layout),
+        |ui| {
+            ui.set_clip_rect(text_rect.intersect(ui.clip_rect()));
+            ui.add(egui::Label::new(text).truncate().selectable(false));
+        },
+    );
+    resp
+}
+
+fn details_header_cell(ui: &mut egui::Ui, width: f32, height: f32, title: &str) -> egui::Response {
+    paint_aligned_cell(
+        ui,
+        Vec2::new(width, height),
+        RichText::new(title).strong(),
+        egui::Layout::left_to_right(egui::Align::Center),
+        None,
+        Some(Color32::from_rgba_unmultiplied(255, 255, 255, 16)),
+    )
 }
 
 fn render_details_row(
@@ -2386,50 +2433,71 @@ fn render_details_row(
     visible_cols: &[ColumnSpec],
     actions: &mut Vec<ItemAction>,
 ) {
-    let mut primary_resp: Option<egui::Response> = None;
+    let row_bg = if is_selected {
+        Color32::from_rgb(38, 79, 120)
+    } else {
+        Color32::TRANSPARENT
+    };
+    let hover_fill = if is_selected {
+        None
+    } else {
+        Some(Color32::from_rgba_unmultiplied(255, 255, 255, 12))
+    };
 
-    ui.horizontal(|ui| {
-        for (i, col) in visible_cols.iter().enumerate() {
-            let w = if i == 0 {
-                (col.width - indent_offset).max(60.0)
-            } else {
-                col.width
-            };
-            let max_chars = ((w / 7.0) as usize).max(8);
+    egui::Frame::none()
+        .fill(row_bg)
+        .rounding(2.0)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (i, col) in visible_cols.iter().enumerate() {
+                    let w = if i == 0 {
+                        (col.width - indent_offset).max(60.0)
+                    } else {
+                        col.width
+                    };
+                    let max_chars = ((w / 5.0) as usize).max(16);
+                    let layout = if col.id == ColumnId::Size {
+                        egui::Layout::right_to_left(egui::Align::Center)
+                    } else {
+                        egui::Layout::left_to_right(egui::Align::Center)
+                    };
 
-            if col.id == ColumnId::Name {
-                let label_text = format!(
-                    "{} {}",
-                    category_icon(&rec.category),
-                    truncate_str(&rec.name, max_chars)
-                );
-                let sel = ui
-                    .add_sized(
-                        [w, row_height],
-                        egui::SelectableLabel::new(is_selected, label_text),
-                    )
-                    .on_hover_text(&rec.path);
-                primary_resp = Some(sel);
-            } else {
-                let cell_text = format_column_cell(rec, col.id, max_chars);
-                let resp = ui.add_sized([w, row_height], egui::Label::new(cell_text));
-                if i == 0 && primary_resp.is_none() {
-                    primary_resp = Some(resp);
+                    let resp = if col.id == ColumnId::Name {
+                        let label_text = format!("{} {}", category_icon(&rec.category), &rec.name);
+                        paint_aligned_cell(
+                            ui,
+                            Vec2::new(w, row_height),
+                            label_text,
+                            layout,
+                            None,
+                            hover_fill,
+                        )
+                        .on_hover_text(&rec.path)
+                    } else {
+                        let cell_text = format_column_cell(rec, col.id, max_chars);
+                        paint_aligned_cell(
+                            ui,
+                            Vec2::new(w, row_height),
+                            cell_text,
+                            layout,
+                            None,
+                            hover_fill,
+                        )
+                    };
+
+                    if resp.clicked() {
+                        actions.push(ItemAction::Select(rec.clone()));
+                    }
+                    if resp.double_clicked() {
+                        actions.push(ItemAction::Open(rec.clone()));
+                    }
+                    attach_item_context_menu(&resp, rec, actions);
+
+                    let (_, _) =
+                        ui.allocate_exact_size(Vec2::new(6.0, row_height), egui::Sense::hover());
                 }
-            }
-            ui.add_space(6.0);
-        }
-    });
-
-    if let Some(resp) = primary_resp {
-        if resp.clicked() {
-            actions.push(ItemAction::Select(rec.clone()));
-        }
-        if resp.double_clicked() {
-            actions.push(ItemAction::Open(rec.clone()));
-        }
-        attach_item_context_menu(&resp, rec, actions);
-    }
+            });
+        });
 }
 
 fn format_column_cell(rec: &FileRecord, id: ColumnId, max_chars: usize) -> String {

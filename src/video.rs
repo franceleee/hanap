@@ -315,6 +315,8 @@ pub fn probe_pending_videos_in_background(
                     res.width,
                     res.height,
                     res.codec.as_deref(),
+                    res.fps,
+                    res.bitrate_kbps,
                     res.thumb_path.as_deref(),
                     status,
                 );

@@ -124,7 +124,7 @@ impl SeasonalFlourish {
                     if p.size > 3.6 {
                         // Delicate 6-spoke crystal star for the larger foreground flakes
                         let r = p.size * 1.15;
-                        let stroke = Stroke::new(1.0, color);
+                        let stroke = Stroke::new(1.0_f32, color);
                         for k in 0..3 {
                             let angle = (k as f32) * (std::f32::consts::PI / 3.0) + t * 0.25;
                             let dx = angle.cos() * r;

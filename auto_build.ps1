@@ -1,4 +1,4 @@
-﻿# [Gemini] auto_build.ps1 - Hanap's auto-builder, identical to Salin's, Bakal's, and Lalim's.
+# [Gemini] auto_build.ps1 - Hanap's auto-builder, identical to Salin's, Bakal's, and Lalim's.
 #   watch.bat  -> auto_build.ps1 -Watch  (stays open; builds on a trigger)
 #   build.bat  -> auto_build.ps1         (one build now)
 #
@@ -102,7 +102,7 @@ function Update-Shortcuts([string]$exe) {
             $shortcut.TargetPath = $exe
             $shortcut.WorkingDirectory = $PSScriptRoot
             $shortcut.IconLocation = "$exe,0"
-            $shortcut.Description = 'Hanap — Fast Windows file & video search with SQLite'
+            $shortcut.Description = 'Hanap - Fast Windows file & video search with SQLite'
             $shortcut.Save()
             Write-Log "[SHORTCUT] Created $shortcutPath"
         } catch {
