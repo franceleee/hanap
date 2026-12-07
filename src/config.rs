@@ -3,7 +3,22 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::{DriveConfig, FlourishMode, ViewMode};
+use crate::models::{
+    default_column_specs, normalize_column_specs, ColumnSpec, DriveConfig, FlourishMode, GroupBy,
+    ViewMode,
+};
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_thumb_scale() -> f32 {
+    1.0
+}
+
+fn default_group_by() -> GroupBy {
+    GroupBy::None
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -17,6 +32,18 @@ pub struct AppConfig {
     pub drives: Vec<DriveConfig>,
     /// Default view mode in the Search tab.
     pub view_mode: ViewMode,
+    /// Show or hide the Windows-style right Preview Pane (Alt+P).
+    #[serde(default = "default_true")]
+    pub show_preview_pane: bool,
+    /// Thumbnail zoom multiplier (Ctrl + Mouse Wheel or toolbar slider).
+    #[serde(default = "default_thumb_scale")]
+    pub thumb_scale: f32,
+    /// Windows-style Group By mode.
+    #[serde(default = "default_group_by")]
+    pub group_by: GroupBy,
+    /// Ordered, toggleable, resizable columns in Details view (Windows Choose Details).
+    #[serde(default = "default_column_specs")]
+    pub column_specs: Vec<ColumnSpec>,
     /// Ambient seasonal flourish effect.
     pub flourish_mode: FlourishMode,
     /// Minimum file size in KB for duplicate scanning (default 100 KB).
@@ -34,7 +61,11 @@ impl Default for AppConfig {
             data_dir: default_data_dir,
             ffmpeg_dir: String::new(),
             drives: default_drives,
-            view_mode: ViewMode::ListWithPreview,
+            view_mode: ViewMode::Details,
+            show_preview_pane: true,
+            thumb_scale: 1.0,
+            group_by: GroupBy::None,
+            column_specs: default_column_specs(),
             flourish_mode: FlourishMode::Auto,
             duplicate_min_kb: 100,
             ignored_folder_names: vec![
@@ -59,7 +90,6 @@ fn default_data_directory() -> String {
         } else if Path::new(r"A:\").exists() {
             r"A:\dev\hanap_data".to_string()
         } else {
-            // Fall back to executable directory rather than C:\Users\...\AppData
             std::env::current_exe()
                 .ok()
                 .and_then(|p| p.parent().map(|d| d.join("hanap_data")))
@@ -118,8 +148,7 @@ fn default_drive_list() -> Vec<DriveConfig> {
 
 impl AppConfig {
     pub fn config_file_path() -> PathBuf {
-        // Store hanap_config.json next to the executable (or in E:\dev\hanap_data)
-        // so nothing is written into C:\Users\...\AppData.
+        // Store hanap_config.json next to the executable so nothing touches C:\Users\...\AppData.
         if cfg!(windows) {
             if let Ok(exe) = std::env::current_exe() {
                 if let Some(dir) = exe.parent() {
@@ -133,7 +162,8 @@ impl AppConfig {
     pub fn load() -> Self {
         let path = Self::config_file_path();
         if let Ok(raw) = fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw) {
+            if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&raw) {
+                normalize_column_specs(&mut cfg.column_specs);
                 return cfg;
             }
         }

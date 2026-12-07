@@ -108,12 +108,18 @@ pub fn scan_drive_in_background(
 pub fn build_index_tuple(
     path: &Path,
     indexed_ts: i64,
-) -> Option<(String, String, String, String, String, String, bool, i64, i64, i64)> {
+) -> Option<(String, String, String, String, String, String, bool, i64, i64, i64, i64)> {
     let meta = std::fs::metadata(path).ok()?;
     let is_dir = meta.is_dir();
     let size_bytes = if is_dir { 0 } else { meta.len() as i64 };
     let modified_ts = meta
         .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let created_ts = meta
+        .created()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
@@ -148,6 +154,7 @@ pub fn build_index_tuple(
         is_dir,
         size_bytes,
         modified_ts,
+        created_ts,
         indexed_ts,
     ))
 }

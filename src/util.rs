@@ -3,6 +3,14 @@ use std::process::Command;
 
 use chrono::{DateTime, Local, TimeZone};
 
+use crate::models::{FileRecord, GroupBy};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 pub fn classify_extension(ext: &str, is_dir: bool) -> &'static str {
     if is_dir {
         return "folder";
@@ -108,6 +116,59 @@ pub fn format_timestamp(ts: i64) -> String {
     }
 }
 
+pub fn group_label_for(rec: &FileRecord, group_by: GroupBy, now_ts: i64) -> String {
+    match group_by {
+        GroupBy::None => "All Items".to_string(),
+        GroupBy::Drive => format!("Drive {}", rec.drive),
+        GroupBy::Category => match rec.category.as_str() {
+            "video" => "Videos".to_string(),
+            "image" => "Images".to_string(),
+            "audio" => "Audio".to_string(),
+            "document" => "Documents".to_string(),
+            "archive" => "Archives".to_string(),
+            "folder" => "Folders".to_string(),
+            _ => "Other".to_string(),
+        },
+        GroupBy::Duration => match rec.duration_sec {
+            Some(d) if d >= 3600.0 => "Over 1 hour".to_string(),
+            Some(d) if d >= 1200.0 => "20 – 60 min".to_string(),
+            Some(d) if d >= 300.0 => "5 – 20 min".to_string(),
+            Some(d) if d >= 60.0 => "1 – 5 min".to_string(),
+            Some(_) => "Under 1 min".to_string(),
+            None => "No video length".to_string(),
+        },
+        GroupBy::Size => {
+            if rec.is_dir {
+                "Folders".to_string()
+            } else if rec.size_bytes >= 1_073_741_824 {
+                "Huge (> 1 GB)".to_string()
+            } else if rec.size_bytes >= 104_857_600 {
+                "Large (100 MB – 1 GB)".to_string()
+            } else if rec.size_bytes >= 10_485_760 {
+                "Medium (10 – 100 MB)".to_string()
+            } else if rec.size_bytes >= 1_048_576 {
+                "Small (1 – 10 MB)".to_string()
+            } else {
+                "Tiny (< 1 MB)".to_string()
+            }
+        }
+        GroupBy::Modified => {
+            let age = (now_ts - rec.modified_ts).max(0);
+            if age < 86_400 {
+                "Today".to_string()
+            } else if age < 7 * 86_400 {
+                "This Week".to_string()
+            } else if age < 30 * 86_400 {
+                "This Month".to_string()
+            } else if age < 365 * 86_400 {
+                "This Year".to_string()
+            } else {
+                "Older".to_string()
+            }
+        }
+    }
+}
+
 pub fn open_file(path: &str) -> Result<(), String> {
     open::that(path).map_err(|e| format!("Could not open file: {}", e))
 }
@@ -130,4 +191,73 @@ pub fn reveal_in_folder(path: &str) -> Result<(), String> {
 
 pub fn move_to_recycle_bin(path: &str) -> Result<(), String> {
     trash::delete(path).map_err(|e| format!("Could not move to Recycle Bin: {}", e))
+}
+
+fn run_reg(args: &[&str]) -> Result<bool, String> {
+    let mut cmd = Command::new("reg");
+    cmd.args(args);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().map_err(|e| format!("reg.exe failed: {}", e))?;
+    Ok(out.status.success())
+}
+
+/// Registers "Open in Hanap" in Windows 10 Explorer right-click menus for folders,
+/// folder backgrounds, and drives (user-only HKCU, no admin prompt required).
+pub fn install_windows_context_menu() -> Result<String, String> {
+    if !cfg!(windows) {
+        return Err("Windows Explorer right-click menu is only available on Windows.".to_string());
+    }
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("Could not find hanap.exe path: {}", e))?
+        .to_string_lossy()
+        .to_string();
+
+    let targets = [
+        (r"HKCU\Software\Classes\Directory\shell\OpenInHanap", "%1"),
+        (
+            r"HKCU\Software\Classes\Directory\Background\shell\OpenInHanap",
+            "%V",
+        ),
+        (r"HKCU\Software\Classes\Drive\shell\OpenInHanap", "%1"),
+    ];
+
+    let icon_val = format!("\"{}\",0", exe);
+    for (key, arg_placeholder) in targets {
+        let cmd_key = format!(r"{}\command", key);
+        let cmd_val = format!("\"{}\" \"{}\"", exe, arg_placeholder);
+        run_reg(&["add", key, "/ve", "/d", "Open in Hanap", "/f"])?;
+        run_reg(&["add", key, "/v", "Icon", "/d", &icon_val, "/f"])?;
+        run_reg(&["add", &cmd_key, "/ve", "/d", &cmd_val, "/f"])?;
+    }
+
+    Ok("Added 'Open in Hanap' to Windows Explorer right-click menus!".to_string())
+}
+
+pub fn remove_windows_context_menu() -> Result<String, String> {
+    if !cfg!(windows) {
+        return Err("Windows Explorer right-click menu is only available on Windows.".to_string());
+    }
+    let keys = [
+        r"HKCU\Software\Classes\Directory\shell\OpenInHanap",
+        r"HKCU\Software\Classes\Directory\Background\shell\OpenInHanap",
+        r"HKCU\Software\Classes\Drive\shell\OpenInHanap",
+    ];
+    for key in keys {
+        let _ = run_reg(&["delete", key, "/f"]);
+    }
+    Ok("Removed 'Open in Hanap' from Windows Explorer right-click menus.".to_string())
+}
+
+pub fn is_windows_context_menu_installed() -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    run_reg(&[
+        "query",
+        r"HKCU\Software\Classes\Directory\shell\OpenInHanap",
+    ])
+    .unwrap_or(false)
 }

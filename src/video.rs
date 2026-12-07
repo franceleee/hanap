@@ -21,6 +21,8 @@ pub struct VideoProbeResult {
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub codec: Option<String>,
+    pub fps: Option<f64>,
+    pub bitrate_kbps: Option<i64>,
     pub thumb_path: Option<String>,
     pub ok: bool,
 }
@@ -80,6 +82,8 @@ pub fn probe_and_thumbnail(
             width: None,
             height: None,
             codec: None,
+            fps: None,
+            bitrate_kbps: None,
             thumb_path: None,
             ok: false,
         };
@@ -92,8 +96,10 @@ pub fn probe_and_thumbnail(
     let mut width: Option<i64> = None;
     let mut height: Option<i64> = None;
     let mut codec: Option<String> = None;
+    let mut fps: Option<f64> = None;
+    let mut bitrate_kbps: Option<i64> = None;
 
-    // 1. Read duration, resolution, and codec via ffprobe
+    // 1. Read duration, bitrate, resolution, codec, and FPS via ffprobe
     if let Ok(output) = make_quiet_command(&ffprobe_bin)
         .args([
             "-v",
@@ -101,7 +107,7 @@ pub fn probe_and_thumbnail(
             "-select_streams",
             "v:0",
             "-show_entries",
-            "format=duration:stream=width,height,codec_name",
+            "format=duration,bit_rate:stream=width,height,codec_name,avg_frame_rate",
             "-of",
             "json",
         ])
@@ -121,6 +127,17 @@ pub fn probe_and_thumbnail(
                         }
                     }
                 }
+                if let Some(br_str) = val
+                    .get("format")
+                    .and_then(|f| f.get("bit_rate"))
+                    .and_then(|b| b.as_str())
+                {
+                    if let Ok(bps) = br_str.parse::<i64>() {
+                        if bps > 0 {
+                            bitrate_kbps = Some(bps / 1000);
+                        }
+                    }
+                }
                 if let Some(stream) = val
                     .get("streams")
                     .and_then(|s| s.as_array())
@@ -132,6 +149,9 @@ pub fn probe_and_thumbnail(
                         .get("codec_name")
                         .and_then(|c| c.as_str())
                         .map(|s| s.to_string());
+                    if let Some(fps_str) = stream.get("avg_frame_rate").and_then(|f| f.as_str()) {
+                        fps = parse_fraction_fps(fps_str);
+                    }
                 }
             }
         }
@@ -172,9 +192,30 @@ pub fn probe_and_thumbnail(
         width,
         height,
         codec,
+        fps,
+        bitrate_kbps,
         thumb_path,
         ok,
     }
+}
+
+fn parse_fraction_fps(raw: &str) -> Option<f64> {
+    let parts: Vec<&str> = raw.split('/').collect();
+    if parts.len() == 2 {
+        let num = parts[0].parse::<f64>().ok()?;
+        let den = parts[1].parse::<f64>().ok()?;
+        if den > 0.0 && num > 0.0 {
+            let val = num / den;
+            if val.is_finite() && val < 500.0 {
+                return Some(val);
+            }
+        }
+    } else if let Ok(v) = raw.parse::<f64>() {
+        if v.is_finite() && v > 0.0 && v < 500.0 {
+            return Some(v);
+        }
+    }
+    None
 }
 
 fn extract_frame(ffmpeg_bin: &Path, video_path: &Path, out_jpg: &Path, seek_secs: f64) -> bool {
@@ -215,6 +256,8 @@ pub fn probe_single_video_in_background(
                 res.width,
                 res.height,
                 res.codec.as_deref(),
+                res.fps,
+                res.bitrate_kbps,
                 res.thumb_path.as_deref(),
                 status,
             );

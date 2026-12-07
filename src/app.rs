@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -12,13 +12,15 @@ use crate::db::Database;
 use crate::duplicates::{load_duplicate_groups, run_duplicate_scan_in_background};
 use crate::flourish::SeasonalFlourish;
 use crate::models::{
-    BgEvent, DriveConfig, DriveStats, DuplicateGroup, FileCategory, FileRecord, FlourishMode,
-    SearchQuery, SortField, SqlQueryResult, ViewMode,
+    default_column_specs, BgEvent, ColumnId, ColumnSpec, DriveConfig, DriveStats, DuplicateGroup,
+    FileCategory, FileRecord, FlourishMode, GroupBy, SearchQuery, SortOrder, SqlQueryResult,
+    ViewMode,
 };
 use crate::scanner::{scan_drive_in_background, start_live_watcher};
 use crate::util::{
     extract_drive_label, format_bytes, format_duration, format_resolution, format_timestamp,
-    move_to_recycle_bin, open_file, reveal_in_folder,
+    group_label_for, install_windows_context_menu, is_windows_context_menu_installed,
+    move_to_recycle_bin, open_file, remove_windows_context_menu, reveal_in_folder,
 };
 use crate::video::{
     check_ffmpeg_available, load_preview_color_image, probe_pending_videos_in_background,
@@ -31,6 +33,59 @@ enum ActiveTab {
     Duplicates,
     SqlPlayground,
     DrivesAndSettings,
+}
+
+struct SearchTabState {
+    id: usize,
+    query: SearchQuery,
+    results: Vec<FileRecord>,
+    selected_file_id: Option<i64>,
+    dirty: bool,
+}
+
+impl SearchTabState {
+    fn new(id: usize, folder_filter: Option<String>) -> Self {
+        let mut query = SearchQuery::default();
+        query.folder_filter = folder_filter;
+        Self {
+            id,
+            query,
+            results: Vec::new(),
+            selected_file_id: None,
+            dirty: true,
+        }
+    }
+
+    fn title(&self) -> String {
+        if let Some(ref folder) = self.query.folder_filter {
+            let trimmed = folder.trim().trim_end_matches(['\\', '/']);
+            if let Some(last) = Path::new(trimmed).file_name().and_then(|s| s.to_str()) {
+                return truncate_str(last, 20);
+            }
+            return truncate_str(folder, 20);
+        }
+        if !self.query.text.trim().is_empty() {
+            return format!("\"{}\"", truncate_str(self.query.text.trim(), 16));
+        }
+        if let Some(ref drv) = self.query.drive_filter {
+            return format!("Drive {}", drv);
+        }
+        if self.query.category != FileCategory::All {
+            return self.query.category.label().to_string();
+        }
+        "All Files".to_string()
+    }
+}
+
+enum ItemAction {
+    Select(FileRecord),
+    Open(FileRecord),
+    OpenFolderInCurrentTab(String),
+    OpenFolderInNewTab(String),
+    RevealInExplorer(String),
+    CopyText(String, &'static str),
+    RefreshVideoFrame(FileRecord),
+    Trash(String),
 }
 
 struct StarterQuery {
@@ -77,11 +132,10 @@ pub struct HanapApp {
     db: Option<Database>,
     active_tab: ActiveTab,
 
-    // Search state
-    query: SearchQuery,
-    results: Vec<FileRecord>,
-    selected_file_id: Option<i64>,
-    search_dirty: bool,
+    // Multi-tab search state
+    search_tabs: Vec<SearchTabState>,
+    active_search_tab: usize,
+    next_tab_id: usize,
     focus_search_once: bool,
 
     // Texture cache for thumbnails & previews (keyed by image path)
@@ -109,6 +163,7 @@ pub struct HanapApp {
     new_drive_label: String,
     new_drive_archive: bool,
     ffmpeg_status: (bool, bool),
+    context_menu_installed: bool,
 
     // Background workers & live watcher
     bg_tx: Sender<BgEvent>,
@@ -120,10 +175,14 @@ pub struct HanapApp {
 
     // Seasonal flourish
     flourish: SeasonalFlourish,
+
+    // Windows "Choose Details" column editor modal
+    show_choose_details: bool,
+    choose_details_selected: usize,
 }
 
 impl HanapApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, initial_folder: Option<String>) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
 
         let config = AppConfig::load();
@@ -157,15 +216,23 @@ impl HanapApp {
         );
 
         let ffmpeg_status = check_ffmpeg_available(&config.ffmpeg_dir);
+        let context_menu_installed = is_windows_context_menu_installed();
+
+        let status_line = if let Some(ref f) = initial_folder {
+            format!("Opened in folder: {}", f)
+        } else {
+            "Ready — open Drives & Settings to scan your drives.".to_string()
+        };
+
+        let first_tab = SearchTabState::new(1, initial_folder);
 
         let mut app = Self {
             config,
             db,
             active_tab: ActiveTab::Search,
-            query: SearchQuery::default(),
-            results: Vec::new(),
-            selected_file_id: None,
-            search_dirty: true,
+            search_tabs: vec![first_tab],
+            active_search_tab: 0,
+            next_tab_id: 2,
             focus_search_once: true,
             textures: HashMap::new(),
             failed_textures: HashSet::new(),
@@ -185,17 +252,20 @@ impl HanapApp {
             new_drive_label: String::new(),
             new_drive_archive: false,
             ffmpeg_status,
+            context_menu_installed,
             bg_tx,
             bg_rx,
             _watcher: watcher,
             video_batch_running: false,
             video_batch_cancel: Arc::new(AtomicBool::new(false)),
-            status_line: "Ready — open Drives & Settings to scan your drives.".to_string(),
+            status_line,
             flourish: SeasonalFlourish::new(),
+            show_choose_details: false,
+            choose_details_selected: 0,
         };
 
         app.refresh_stats();
-        app.refresh_search();
+        app.refresh_active_search();
         if let Some(ref db) = app.db {
             if let Ok(groups) = load_duplicate_groups(db, (app.config.duplicate_min_kb * 1024) as i64)
             {
@@ -203,6 +273,28 @@ impl HanapApp {
             }
         }
         app
+    }
+
+    fn open_new_search_tab(&mut self, folder_filter: Option<String>) {
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let tab = SearchTabState::new(id, folder_filter);
+        self.search_tabs.push(tab);
+        self.active_search_tab = self.search_tabs.len() - 1;
+        self.active_tab = ActiveTab::Search;
+        self.focus_search_once = true;
+        self.refresh_active_search();
+    }
+
+    fn close_search_tab(&mut self, idx: usize) {
+        if self.search_tabs.len() <= 1 || idx >= self.search_tabs.len() {
+            return;
+        }
+        self.search_tabs.remove(idx);
+        if self.active_search_tab >= self.search_tabs.len() {
+            self.active_search_tab = self.search_tabs.len() - 1;
+        }
+        self.refresh_active_search();
     }
 
     fn refresh_stats(&mut self) {
@@ -217,18 +309,25 @@ impl HanapApp {
         }
     }
 
-    fn refresh_search(&mut self) {
+    fn mark_all_tabs_dirty(&mut self) {
+        for t in &mut self.search_tabs {
+            t.dirty = true;
+        }
+    }
+
+    fn refresh_active_search(&mut self) {
+        let idx = self.active_search_tab.min(self.search_tabs.len() - 1);
         if let Some(ref db) = self.db {
-            match db.search(&self.query) {
+            match db.search(&self.search_tabs[idx].query) {
                 Ok(rows) => {
-                    self.results = rows;
+                    self.search_tabs[idx].results = rows;
                 }
                 Err(e) => {
                     self.status_line = format!("Search error: {}", e);
                 }
             }
         }
-        self.search_dirty = false;
+        self.search_tabs[idx].dirty = false;
     }
 
     fn process_bg_events(&mut self) {
@@ -310,7 +409,8 @@ impl HanapApp {
             self.refresh_stats();
         }
         if need_refresh {
-            self.refresh_search();
+            self.mark_all_tabs_dirty();
+            self.refresh_active_search();
         }
     }
 
@@ -321,8 +421,7 @@ impl HanapApp {
         if self.failed_textures.contains(image_path) {
             return None;
         }
-        // Keep texture cache bounded so RAM stays low
-        if self.textures.len() > 250 {
+        if self.textures.len() > 260 {
             self.textures.clear();
         }
         match load_preview_color_image(Path::new(image_path)) {
@@ -387,7 +486,8 @@ impl HanapApp {
                 }
                 self.status_line = format!("Moved to Recycle Bin: {}", path);
                 self.refresh_stats();
-                self.refresh_search();
+                self.mark_all_tabs_dirty();
+                self.refresh_active_search();
                 if let Some(ref db) = self.db {
                     if let Ok(groups) =
                         load_duplicate_groups(db, (self.config.duplicate_min_kb * 1024) as i64)
@@ -417,20 +517,129 @@ impl HanapApp {
             self.bg_tx.clone(),
         );
     }
+
+    fn handle_item_actions(&mut self, ctx: &Context, actions: Vec<ItemAction>) {
+        for action in actions {
+            match action {
+                ItemAction::Select(rec) => {
+                    let tab = &mut self.search_tabs[self.active_search_tab];
+                    tab.selected_file_id = Some(rec.id);
+                    if rec.category == "video" && rec.thumb_path.is_none() {
+                        self.request_video_probe(&rec);
+                    }
+                }
+                ItemAction::Open(rec) => {
+                    if rec.is_dir {
+                        let tab = &mut self.search_tabs[self.active_search_tab];
+                        tab.query.folder_filter = Some(rec.path);
+                        tab.query.drive_filter = None;
+                        tab.dirty = true;
+                    } else if let Err(e) = open_file(&rec.path) {
+                        self.status_line = e;
+                    }
+                }
+                ItemAction::OpenFolderInCurrentTab(folder) => {
+                    let tab = &mut self.search_tabs[self.active_search_tab];
+                    tab.query.folder_filter = Some(folder);
+                    tab.query.drive_filter = None;
+                    tab.dirty = true;
+                }
+                ItemAction::OpenFolderInNewTab(folder) => {
+                    self.open_new_search_tab(Some(folder));
+                }
+                ItemAction::RevealInExplorer(path) => {
+                    if let Err(e) = reveal_in_folder(&path) {
+                        self.status_line = e;
+                    }
+                }
+                ItemAction::CopyText(text, label) => {
+                    ctx.copy_text(text);
+                    self.status_line = format!("Copied {} to clipboard.", label);
+                }
+                ItemAction::RefreshVideoFrame(rec) => {
+                    if let Some(ref tp) = rec.thumb_path {
+                        let _ = std::fs::remove_file(tp);
+                        self.textures.remove(tp);
+                        self.failed_textures.remove(tp);
+                    }
+                    self.request_video_probe(&rec);
+                }
+                ItemAction::Trash(path) => {
+                    self.trash_and_forget(&path);
+                }
+            }
+        }
+    }
+
+    fn toggle_sort_column(&mut self, field: ColumnId) {
+        let tab = &mut self.search_tabs[self.active_search_tab];
+        if tab.query.sort_field == field {
+            tab.query.sort_order = tab.query.sort_order.toggle();
+        } else {
+            tab.query.sort_field = field;
+            tab.query.sort_order = match field {
+                ColumnId::Name
+                | ColumnId::Drive
+                | ColumnId::Category
+                | ColumnId::Extension
+                | ColumnId::FolderPath
+                | ColumnId::FullPath => SortOrder::Asc,
+                _ => SortOrder::Desc,
+            };
+        }
+        tab.dirty = true;
+    }
 }
 
 impl eframe::App for HanapApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.process_bg_events();
 
-        if self.search_dirty {
-            self.refresh_search();
+        if self.search_tabs[self.active_search_tab].dirty {
+            self.refresh_active_search();
         }
 
-        // Ctrl+F jumps straight to the search box from anywhere
+        // Global app keyboard shortcuts (Windows Explorer style)
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
             self.active_tab = ActiveTab::Search;
             self.focus_search_once = true;
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::T)) {
+            self.open_new_search_tab(None);
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::W))
+            && self.active_tab == ActiveTab::Search
+            && self.search_tabs.len() > 1
+        {
+            let idx = self.active_search_tab;
+            self.close_search_tab(idx);
+        }
+        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::P)) {
+            self.config.show_preview_pane = !self.config.show_preview_pane;
+            let _ = self.config.save();
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::F5)) && self.active_tab == ActiveTab::Search {
+            self.refresh_active_search();
+            self.status_line = "Refreshed search results.".to_string();
+        }
+
+        // Ctrl + Mouse Wheel zooms thumbnails just like Windows Explorer
+        if self.active_tab == ActiveTab::Search {
+            let zoom_delta = ctx.input(|i| {
+                if i.modifiers.ctrl && i.raw_scroll_delta.y.abs() > 0.1 {
+                    i.raw_scroll_delta.y
+                } else {
+                    0.0
+                }
+            });
+            if zoom_delta != 0.0 {
+                if !self.config.view_mode.is_icon_grid() && zoom_delta > 0.0 {
+                    self.config.view_mode = ViewMode::MediumIcons;
+                }
+                let step = if zoom_delta > 0.0 { 0.1 } else { -0.1 };
+                self.config.thumb_scale = (self.config.thumb_scale + step).clamp(0.55, 2.2);
+                let _ = self.config.save();
+            }
         }
 
         // Top Navigation Bar
@@ -524,65 +733,212 @@ impl eframe::App for HanapApp {
 
         // Paint lightweight seasonal flourish on top (non-interactive, 0% CPU when Off)
         self.flourish.paint(ctx, self.config.flourish_mode);
+
+        // Windows Explorer-style "Choose Details" column editor dialog
+        if self.show_choose_details {
+            self.ui_choose_details_dialog(ctx);
+        }
     }
 }
 
 impl HanapApp {
     fn ui_search_tab(&mut self, ctx: &Context) {
-        // Right Preview Side Panel (in List + Preview mode)
-        if self.config.view_mode == ViewMode::ListWithPreview {
+        // Keyboard arrow navigation & Enter inside Search tab
+        let mut kb_actions: Vec<ItemAction> = Vec::new();
+        let text_editing = ctx.wants_keyboard_input();
+        let move_down = ctx.input(|i| i.key_pressed(egui::Key::ArrowDown));
+        let move_up = ctx.input(|i| i.key_pressed(egui::Key::ArrowUp));
+        let press_enter = !text_editing && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+
+        if move_down || move_up || press_enter {
+            let tab = &self.search_tabs[self.active_search_tab];
+            if !tab.results.is_empty() {
+                let current_pos = tab
+                    .selected_file_id
+                    .and_then(|id| tab.results.iter().position(|r| r.id == id));
+
+                if move_down {
+                    let next = match current_pos {
+                        Some(p) => (p + 1).min(tab.results.len() - 1),
+                        None => 0,
+                    };
+                    kb_actions.push(ItemAction::Select(tab.results[next].clone()));
+                } else if move_up {
+                    let prev = match current_pos {
+                        Some(p) => p.saturating_sub(1),
+                        None => 0,
+                    };
+                    kb_actions.push(ItemAction::Select(tab.results[prev].clone()));
+                } else if press_enter {
+                    if let Some(pos) = current_pos {
+                        kb_actions.push(ItemAction::Open(tab.results[pos].clone()));
+                    }
+                }
+            }
+        }
+        if !kb_actions.is_empty() {
+            self.handle_item_actions(ctx, kb_actions);
+        }
+
+        // Right Preview Side Panel (toggleable in ALL 6 view modes via Alt+P or toolbar)
+        if self.config.show_preview_pane {
             egui::SidePanel::right("preview_panel")
                 .resizable(true)
                 .default_width(360.0)
-                .min_width(260.0)
+                .min_width(250.0)
                 .show(ctx, |ui| {
                     self.ui_preview_pane(ctx, ui);
                 });
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            // Search input row
+            // 1. Multi-Tab Search Strip + Folder Breadcrumb
+            let mut switch_to: Option<usize> = None;
+            let mut close_idx: Option<usize> = None;
+            let mut add_new_tab = false;
+
             ui.horizontal(|ui| {
+                for (idx, tab) in self.search_tabs.iter().enumerate() {
+                    let selected = idx == self.active_search_tab;
+                    let fill = if selected {
+                        Color32::from_rgb(42, 66, 98)
+                    } else {
+                        Color32::from_rgb(32, 35, 42)
+                    };
+                    egui::Frame::none()
+                        .fill(fill)
+                        .rounding(4.0)
+                        .inner_margin(egui::Margin::symmetric(8.0, 3.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .selectable_label(selected, tab.title())
+                                    .clicked()
+                                {
+                                    switch_to = Some(idx);
+                                }
+                                if self.search_tabs.len() > 1 {
+                                    if ui
+                                        .small_button("×")
+                                        .on_hover_text("Close tab (Ctrl+W)")
+                                        .clicked()
+                                    {
+                                        close_idx = Some(idx);
+                                    }
+                                }
+                            });
+                        });
+                }
+
+                if ui
+                    .small_button("➕")
+                    .on_hover_text("New Search Tab (Ctrl+T)")
+                    .clicked()
+                {
+                    add_new_tab = true;
+                }
+
+                // Active folder breadcrumb (if opened via "Open in Hanap")
+                let folder_opt = self.search_tabs[self.active_search_tab]
+                    .query
+                    .folder_filter
+                    .clone();
+                if let Some(folder) = folder_opt {
+                    ui.separator();
+                    ui.label(
+                        RichText::new(format!("📁 {}", folder))
+                            .small()
+                            .color(Color32::from_rgb(130, 215, 255)),
+                    );
+                    if ui
+                        .small_button("⬆ Up")
+                        .on_hover_text("Go to parent folder")
+                        .clicked()
+                    {
+                        let trimmed = folder.trim().trim_end_matches(['\\', '/']);
+                        let parent = Path::new(trimmed)
+                            .parent()
+                            .map(|p| p.to_string_lossy().to_string())
+                            .filter(|s| !s.is_empty());
+                        let tab = &mut self.search_tabs[self.active_search_tab];
+                        tab.query.folder_filter = parent;
+                        tab.dirty = true;
+                    }
+                    if ui
+                        .small_button("× Clear folder")
+                        .clicked()
+                    {
+                        let tab = &mut self.search_tabs[self.active_search_tab];
+                        tab.query.folder_filter = None;
+                        tab.dirty = true;
+                    }
+                }
+            });
+
+            if let Some(i) = switch_to {
+                self.active_search_tab = i;
+                if self.search_tabs[i].dirty {
+                    self.refresh_active_search();
+                }
+            }
+            if let Some(i) = close_idx {
+                self.close_search_tab(i);
+            }
+            if add_new_tab {
+                self.open_new_search_tab(None);
+            }
+
+            ui.add_space(4.0);
+
+            // 2. Search Input Row
+            ui.horizontal(|ui| {
+                let tab = &mut self.search_tabs[self.active_search_tab];
                 let resp = ui.add(
-                    egui::TextEdit::singleline(&mut self.query.text)
-                        .hint_text("Search files, videos, or folders... (e.g. vacation 2024 mp4)")
-                        .desired_width(ui.available_width() - 75.0),
+                    egui::TextEdit::singleline(&mut tab.query.text)
+                        .hint_text("Search files, videos, or folders... (Ctrl+F)")
+                        .desired_width((ui.available_width() - 145.0).max(180.0)),
                 );
                 if self.focus_search_once {
                     resp.request_focus();
                     self.focus_search_once = false;
                 }
                 if resp.changed() {
-                    self.search_dirty = true;
+                    tab.dirty = true;
                 }
-                if ui.button("Clear").clicked() && !self.query.text.is_empty() {
-                    self.query.text.clear();
-                    self.search_dirty = true;
+                if ui.button("Clear").clicked() && !tab.query.text.is_empty() {
+                    tab.query.text.clear();
+                    tab.dirty = true;
                 }
+                ui.label(
+                    RichText::new(format!("{} items", tab.results.len()))
+                        .small()
+                        .color(Color32::LIGHT_GRAY),
+                );
             });
 
-            ui.add_space(6.0);
+            ui.add_space(4.0);
 
-            // Filter & Sort Row
+            // 3. Category & Drive Filters Row
             ui.horizontal_wrapped(|ui| {
+                let tab = &mut self.search_tabs[self.active_search_tab];
                 for cat in FileCategory::ALL_FILTERS {
                     if ui
-                        .selectable_label(self.query.category == cat, cat.label())
+                        .selectable_label(tab.query.category == cat, cat.label())
                         .clicked()
                     {
-                        self.query.category = cat;
-                        self.search_dirty = true;
+                        tab.query.category = cat;
+                        tab.dirty = true;
                     }
                 }
 
                 ui.separator();
 
                 if ui
-                    .selectable_label(self.query.drive_filter.is_none(), "All Drives")
+                    .selectable_label(tab.query.drive_filter.is_none(), "All Drives")
                     .clicked()
                 {
-                    self.query.drive_filter = None;
-                    self.search_dirty = true;
+                    tab.query.drive_filter = None;
+                    tab.dirty = true;
                 }
 
                 let drive_codes: Vec<(String, bool)> = self
@@ -593,60 +949,123 @@ impl HanapApp {
                     .collect();
 
                 for (code, is_archive) in drive_codes {
-                    let selected = self.query.drive_filter.as_deref() == Some(code.as_str());
+                    let selected = tab.query.drive_filter.as_deref() == Some(code.as_str());
                     let label = if is_archive {
                         format!("{} (Arch)", code)
                     } else {
                         code.clone()
                     };
                     if ui.selectable_label(selected, label).clicked() {
-                        self.query.drive_filter = Some(code);
-                        self.search_dirty = true;
+                        tab.query.drive_filter = Some(code);
+                        tab.dirty = true;
+                    }
+                }
+            });
+
+            ui.add_space(4.0);
+
+            // 4. Windows Explorer-Style View Controls Row
+            let mut config_changed = false;
+            ui.horizontal_wrapped(|ui| {
+                // View Mode selector (6 classic Windows Explorer views)
+                let prev_view = self.config.view_mode;
+                egui::ComboBox::from_label("View")
+                    .selected_text(self.config.view_mode.label())
+                    .show_ui(ui, |ui| {
+                        for vm in ViewMode::ALL {
+                            ui.selectable_value(&mut self.config.view_mode, vm, vm.label());
+                        }
+                    });
+                if self.config.view_mode != prev_view {
+                    config_changed = true;
+                }
+
+                // Live thumbnail size slider for icon views
+                if self.config.view_mode.is_icon_grid() {
+                    let resp = ui.add(
+                        egui::Slider::new(&mut self.config.thumb_scale, 0.55..=2.2)
+                            .show_value(false)
+                            .text("Zoom"),
+                    );
+                    if resp.changed() {
+                        config_changed = true;
                     }
                 }
 
-                ui.separator();
-
-                let prev_sort = self.query.sort_field;
-                egui::ComboBox::from_label("Sort")
-                    .selected_text(self.query.sort_field.label())
-                    .show_ui(ui, |ui| {
-                        for sf in [
-                            SortField::Name,
-                            SortField::Duration,
-                            SortField::Size,
-                            SortField::Modified,
-                            SortField::Resolution,
-                        ] {
-                            ui.selectable_value(&mut self.query.sort_field, sf, sf.label());
+                // Toggleable Columns menu in Details view (plus Windows "Choose Details..." dialog)
+                if self.config.view_mode == ViewMode::Details {
+                    ui.menu_button("Columns ▾", |ui| {
+                        for col in &mut self.config.column_specs {
+                            if col.id == ColumnId::Name {
+                                continue;
+                            }
+                            if ui.checkbox(&mut col.visible, col.id.label()).changed() {
+                                config_changed = true;
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("⚙ More… (Choose Details)").clicked() {
+                            self.show_choose_details = true;
+                            ui.close_menu();
+                        }
+                        if ui.button("↺ Reset Columns").clicked() {
+                            self.config.column_specs = default_column_specs();
+                            config_changed = true;
+                            ui.close_menu();
                         }
                     });
-                if self.query.sort_field != prev_sort {
-                    self.search_dirty = true;
-                }
-
-                if ui.button(self.query.sort_order.arrow()).clicked() {
-                    self.query.sort_order = self.query.sort_order.toggle();
-                    self.search_dirty = true;
                 }
 
                 ui.separator();
 
-                let prev_view = self.config.view_mode;
-                ui.selectable_value(
-                    &mut self.config.view_mode,
-                    ViewMode::ListWithPreview,
-                    "☰ List",
-                );
-                ui.selectable_value(
-                    &mut self.config.view_mode,
-                    ViewMode::ThumbnailGrid,
-                    "▦ Grid",
-                );
-                if self.config.view_mode != prev_view {
-                    let _ = self.config.save();
+                // Group By selector
+                let prev_group = self.config.group_by;
+                egui::ComboBox::from_label("Group")
+                    .selected_text(self.config.group_by.label())
+                    .show_ui(ui, |ui| {
+                        for gb in GroupBy::ALL {
+                            ui.selectable_value(&mut self.config.group_by, gb, gb.label());
+                        }
+                    });
+                if self.config.group_by != prev_group {
+                    config_changed = true;
+                }
+
+                ui.separator();
+
+                // Sort selector (every Windows column is sortable)
+                let tab = &mut self.search_tabs[self.active_search_tab];
+                let prev_sort = tab.query.sort_field;
+                egui::ComboBox::from_label("Sort")
+                    .selected_text(tab.query.sort_field.label())
+                    .show_ui(ui, |ui| {
+                        for sf in ColumnId::ALL {
+                            ui.selectable_value(&mut tab.query.sort_field, sf, sf.label());
+                        }
+                    });
+                if tab.query.sort_field != prev_sort {
+                    tab.dirty = true;
+                }
+                if ui.button(tab.query.sort_order.arrow()).clicked() {
+                    tab.query.sort_order = tab.query.sort_order.toggle();
+                    tab.dirty = true;
+                }
+
+                ui.separator();
+
+                // Preview Pane toggle (Alt+P)
+                if ui
+                    .selectable_label(self.config.show_preview_pane, "◫ Preview (Alt+P)")
+                    .clicked()
+                {
+                    self.config.show_preview_pane = !self.config.show_preview_pane;
+                    config_changed = true;
                 }
             });
+
+            if config_changed {
+                let _ = self.config.save();
+            }
 
             ui.separator();
 
@@ -664,7 +1083,7 @@ impl HanapApp {
                 return;
             }
 
-            if self.results.is_empty() {
+            if self.search_tabs[self.active_search_tab].results.is_empty() {
                 ui.vertical_centered(|ui| {
                     ui.add_space(40.0);
                     ui.label("No matching files found.");
@@ -672,274 +1091,597 @@ impl HanapApp {
                 return;
             }
 
+            // Dispatch to the active Windows view mode
             match self.config.view_mode {
-                ViewMode::ListWithPreview => self.ui_results_list(ui),
-                ViewMode::ThumbnailGrid => self.ui_results_grid(ctx, ui),
+                ViewMode::Details => self.ui_details_view(ctx, ui),
+                ViewMode::List => self.ui_compact_list_view(ctx, ui),
+                ViewMode::ExtraLargeIcons
+                | ViewMode::LargeIcons
+                | ViewMode::MediumIcons
+                | ViewMode::SmallIcons => self.ui_icon_grid_view(ctx, ui),
             }
         });
     }
 
-    fn ui_results_list(&mut self, ui: &mut egui::Ui) {
-        // Column header
+    fn ui_details_view(&mut self, ctx: &Context, ui: &mut egui::Ui) {
+        let sort_field = self.search_tabs[self.active_search_tab].query.sort_field;
+        let sort_arrow = self.search_tabs[self.active_search_tab].query.sort_order.arrow();
+
+        // Clickable, drag-resizable, right-clickable Windows-style column headers
+        let mut clicked_sort: Option<ColumnId> = None;
+        let mut save_columns = false;
+        let mut open_choose_details = false;
+        let mut toggle_col_id: Option<ColumnId> = None;
+
+        // Snapshot column list for right-click context menus on headers
+        let menu_snapshot: Vec<(ColumnId, bool)> = self
+            .config
+            .column_specs
+            .iter()
+            .map(|c| (c.id, c.visible))
+            .collect();
+
         ui.horizontal(|ui| {
-            let avail = ui.available_width();
-            let name_w = (avail - 340.0).max(200.0);
-            ui.add_sized([name_w, 20.0], egui::Label::new(RichText::new("Name").strong()));
-            ui.add_sized([50.0, 20.0], egui::Label::new(RichText::new("Drive").strong()));
-            ui.add_sized([75.0, 20.0], egui::Label::new(RichText::new("Length").strong()));
-            ui.add_sized([80.0, 20.0], egui::Label::new(RichText::new("Size").strong()));
-            ui.add_sized([120.0, 20.0], egui::Label::new(RichText::new("Modified").strong()));
+            for col in &mut self.config.column_specs {
+                if !col.visible {
+                    continue;
+                }
+                let title = if sort_field == col.id {
+                    format!("{} {}", col.id.label(), sort_arrow)
+                } else {
+                    col.id.label().to_string()
+                };
+                let resp = ui.add_sized(
+                    [col.width, 22.0],
+                    egui::Button::new(RichText::new(title).strong()).frame(false),
+                );
+                if resp.clicked() {
+                    clicked_sort = Some(col.id);
+                }
+                resp.context_menu(|ui| {
+                    ui.label(RichText::new("Columns").strong());
+                    ui.separator();
+                    for &(cid, is_vis) in &menu_snapshot {
+                        if cid == ColumnId::Name {
+                            continue;
+                        }
+                        let mut checked = is_vis;
+                        if ui.checkbox(&mut checked, cid.label()).changed() {
+                            toggle_col_id = Some(cid);
+                            ui.close_menu();
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("⚙ More… (Choose Details)").clicked() {
+                        open_choose_details = true;
+                        ui.close_menu();
+                    }
+                });
+
+                if column_resizer(ui, &mut col.width, col.id.min_width(), col.id.max_width()) {
+                    save_columns = true;
+                }
+            }
         });
+
+        if let Some(cid) = toggle_col_id {
+            if let Some(c) = self.config.column_specs.iter_mut().find(|c| c.id == cid) {
+                c.visible = !c.visible;
+                save_columns = true;
+            }
+        }
+        if open_choose_details {
+            self.show_choose_details = true;
+        }
+        if save_columns {
+            let _ = self.config.save();
+        }
+        if let Some(sf) = clicked_sort {
+            self.toggle_sort_column(sf);
+        }
         ui.separator();
 
+        let visible_cols: Vec<ColumnSpec> = self
+            .config
+            .column_specs
+            .iter()
+            .filter(|c| c.visible)
+            .cloned()
+            .collect();
+        let mut actions: Vec<ItemAction> = Vec::new();
+        let selected_id = self.search_tabs[self.active_search_tab].selected_file_id;
         let row_height = 24.0;
-        let total_rows = self.results.len();
-        let mut clicked_id: Option<i64> = None;
-        let mut double_clicked_path: Option<String> = None;
-        let mut probe_candidate: Option<FileRecord> = None;
 
-        ui.push_id("search_results_list", |ui| {
+        if self.config.group_by == GroupBy::None {
+            let total_rows = self.search_tabs[self.active_search_tab].results.len();
+            ui.push_id("details_flat_scroll", |ui| {
+                egui::ScrollArea::both()
+                    .auto_shrink([false, false])
+                    .show_rows(ui, row_height, total_rows, |ui, row_range| {
+                        for idx in row_range {
+                            let rec = &self.search_tabs[self.active_search_tab].results[idx];
+                            render_details_row(
+                                ui,
+                                rec,
+                                selected_id == Some(rec.id),
+                                0.0,
+                                row_height,
+                                &visible_cols,
+                                &mut actions,
+                            );
+                        }
+                    });
+            });
+        } else {
+            let groups = group_results(
+                &self.search_tabs[self.active_search_tab].results,
+                self.config.group_by,
+            );
+            ui.push_id("details_grouped_scroll", |ui| {
+                egui::ScrollArea::both()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (group_name, indices) in groups {
+                            let header = format!("{} ({})", group_name, indices.len());
+                            egui::CollapsingHeader::new(RichText::new(header).strong())
+                                .default_open(true)
+                                .show(ui, |ui| {
+                                    for idx in indices {
+                                        let rec =
+                                            &self.search_tabs[self.active_search_tab].results[idx];
+                                        render_details_row(
+                                            ui,
+                                            rec,
+                                            selected_id == Some(rec.id),
+                                            18.0,
+                                            row_height,
+                                            &visible_cols,
+                                            &mut actions,
+                                        );
+                                    }
+                                });
+                        }
+                    });
+            });
+        }
+
+        if !actions.is_empty() {
+            self.handle_item_actions(ctx, actions);
+        }
+    }
+
+    fn ui_choose_details_dialog(&mut self, ctx: &Context) {
+        let mut open = self.show_choose_details;
+        let mut changed = false;
+
+        egui::Window::new("Choose Details")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(440.0)
+            .default_height(460.0)
+            .show(ctx, |ui| {
+                ui.label("Select the details you want to display in Details view, reorder them, or set exact pixel widths:");
+                ui.add_space(6.0);
+
+                ui.horizontal(|ui| {
+                    // Left: ordered column list with checkboxes
+                    ui.vertical(|ui| {
+                        ui.set_width(275.0);
+                        ui.push_id("choose_details_list", |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(310.0)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    for (idx, col) in self.config.column_specs.iter_mut().enumerate()
+                                    {
+                                        let selected = self.choose_details_selected == idx;
+                                        ui.horizontal(|ui| {
+                                            let is_name = col.id == ColumnId::Name;
+                                            let cb = ui.add_enabled(
+                                                !is_name,
+                                                egui::Checkbox::new(&mut col.visible, ""),
+                                            );
+                                            if cb.changed() {
+                                                changed = true;
+                                            }
+                                            if ui
+                                                .selectable_label(selected, col.id.label())
+                                                .clicked()
+                                            {
+                                                self.choose_details_selected = idx;
+                                            }
+                                        });
+                                    }
+                                });
+                        });
+                    });
+
+                    ui.separator();
+
+                    // Right: Windows Explorer-style action buttons (Move Up / Move Down / Show / Hide)
+                    ui.vertical(|ui| {
+                        let len = self.config.column_specs.len();
+                        let sel = self.choose_details_selected.min(len.saturating_sub(1));
+
+                        if ui
+                            .add_enabled(sel > 0, egui::Button::new("⬆ Move Up").min_size(Vec2::new(115.0, 26.0)))
+                            .clicked()
+                        {
+                            self.config.column_specs.swap(sel, sel - 1);
+                            self.choose_details_selected = sel - 1;
+                            changed = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                sel + 1 < len,
+                                egui::Button::new("⬇ Move Down").min_size(Vec2::new(115.0, 26.0)),
+                            )
+                            .clicked()
+                        {
+                            self.config.column_specs.swap(sel, sel + 1);
+                            self.choose_details_selected = sel + 1;
+                            changed = true;
+                        }
+                        ui.add_space(8.0);
+                        if let Some(col) = self.config.column_specs.get_mut(sel) {
+                            let is_name = col.id == ColumnId::Name;
+                            if ui
+                                .add_enabled(
+                                    !col.visible,
+                                    egui::Button::new("Show").min_size(Vec2::new(115.0, 26.0)),
+                                )
+                                .clicked()
+                            {
+                                col.visible = true;
+                                changed = true;
+                            }
+                            if ui
+                                .add_enabled(
+                                    col.visible && !is_name,
+                                    egui::Button::new("Hide").min_size(Vec2::new(115.0, 26.0)),
+                                )
+                                .clicked()
+                            {
+                                col.visible = false;
+                                changed = true;
+                            }
+                        }
+                        ui.add_space(12.0);
+                        if ui
+                            .add(egui::Button::new("↺ Reset Defaults").min_size(Vec2::new(115.0, 26.0)))
+                            .clicked()
+                        {
+                            self.config.column_specs = default_column_specs();
+                            self.choose_details_selected = 0;
+                            changed = true;
+                        }
+                    });
+                });
+
+                ui.separator();
+                if let Some(col) = self.config.column_specs.get_mut(self.choose_details_selected) {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Width of '{}' (pixels):", col.id.label()));
+                        let min_w = col.id.min_width();
+                        let max_w = col.id.max_width();
+                        if ui
+                            .add(egui::DragValue::new(&mut col.width).range(min_w..=max_w).speed(2.0))
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    });
+                }
+
+                ui.add_space(6.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("OK").clicked() {
+                        open = false;
+                    }
+                });
+            });
+
+        if changed {
+            let _ = self.config.save();
+        }
+        self.show_choose_details = open;
+    }
+
+    fn ui_compact_list_view(&mut self, ctx: &Context, ui: &mut egui::Ui) {
+        let mut actions: Vec<ItemAction> = Vec::new();
+        let selected_id = self.search_tabs[self.active_search_tab].selected_file_id;
+        let row_height = 22.0;
+        let col_w = 270.0;
+        let cols = ((ui.available_width() / col_w).floor() as usize).max(1);
+        let total_items = self.search_tabs[self.active_search_tab].results.len();
+        let total_rows = (total_items + cols - 1) / cols;
+
+        ui.push_id("compact_list_scroll", |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show_rows(ui, row_height, total_rows, |ui, row_range| {
-                    let avail = ui.available_width();
-                    let name_w = (avail - 340.0).max(200.0);
-
-                    for idx in row_range {
-                        let rec = &self.results[idx];
-                        let is_selected = self.selected_file_id == Some(rec.id);
-
-                        let resp = ui
-                            .horizontal(|ui| {
-                                let icon = match rec.category.as_str() {
-                                    "video" => "🎬",
-                                    "image" => "🖼",
-                                    "audio" => "🎵",
-                                    "folder" => "📁",
-                                    "archive" => "📦",
-                                    "document" => "📄",
-                                    _ => "•",
-                                };
-                                let label_text = format!("{} {}", icon, rec.name);
-                                let sel = ui.add_sized(
-                                    [name_w, row_height],
-                                    egui::SelectableLabel::new(is_selected, label_text),
-                                );
-                                ui.add_sized([50.0, row_height], egui::Label::new(&rec.drive));
-                                ui.add_sized(
-                                    [75.0, row_height],
-                                    egui::Label::new(format_duration(rec.duration_sec)),
-                                );
-                                ui.add_sized(
-                                    [80.0, row_height],
-                                    egui::Label::new(if rec.is_dir {
-                                        "—".to_string()
-                                    } else {
-                                        format_bytes(rec.size_bytes)
-                                    }),
-                                );
-                                ui.add_sized(
-                                    [120.0, row_height],
-                                    egui::Label::new(format_timestamp(rec.modified_ts)),
-                                );
-                                sel
-                            })
-                            .inner;
-
-                        if resp.clicked() {
-                            clicked_id = Some(rec.id);
-                            if rec.category == "video" && rec.thumb_path.is_none() {
-                                probe_candidate = Some(rec.clone());
-                            }
-                        }
-                        if resp.double_clicked() {
-                            double_clicked_path = Some(rec.path.clone());
-                        }
-                    }
-                });
-        });
-
-        if let Some(id) = clicked_id {
-            self.selected_file_id = Some(id);
-        }
-        if let Some(file) = probe_candidate {
-            self.request_video_probe(&file);
-        }
-        if let Some(path) = double_clicked_path {
-            if let Err(e) = open_file(&path) {
-                self.status_line = e;
-            }
-        }
-    }
-
-    fn ui_results_grid(&mut self, ctx: &Context, ui: &mut egui::Ui) {
-        let card_w = 220.0;
-        let card_h = 195.0;
-        let spacing = 10.0;
-        let cols = ((ui.available_width() / (card_w + spacing)).floor() as usize).max(1);
-        let total_rows = (self.results.len() + cols - 1) / cols;
-
-        let mut probe_queue: Vec<FileRecord> = Vec::new();
-        let mut open_path: Option<String> = None;
-        let mut reveal_path: Option<String> = None;
-
-        // Snapshot visible range by cloning indices only for visible rows
-        ui.push_id("search_results_grid", |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show_rows(ui, card_h + spacing, total_rows, |ui, row_range| {
                     for row_idx in row_range {
                         ui.horizontal(|ui| {
                             for col_idx in 0..cols {
                                 let idx = row_idx * cols + col_idx;
-                                if idx >= self.results.len() {
+                                if idx >= total_items {
                                     break;
                                 }
-                                let rec = self.results[idx].clone();
-                                let is_selected = self.selected_file_id == Some(rec.id);
-
-                                let frame_fill = if is_selected {
-                                    Color32::from_rgb(38, 62, 92)
-                                } else {
-                                    Color32::from_rgb(30, 33, 40)
-                                };
-
-                                egui::Frame::none()
-                                    .fill(frame_fill)
-                                    .rounding(6.0)
-                                    .inner_margin(6.0)
-                                    .show(ui, |ui| {
-                                        ui.set_width(card_w - 12.0);
-                                        ui.set_height(card_h - 12.0);
-
-                                        let preview_path = if rec.category == "video" {
-                                            if rec.thumb_path.is_none()
-                                                && probe_queue.len() < 3
-                                                && !self.probing_ids.contains(&rec.id)
-                                                && rec.probe_status.as_deref() != Some("failed")
-                                            {
-                                                probe_queue.push(rec.clone());
-                                            }
-                                            rec.thumb_path.clone()
-                                        } else if rec.category == "image" {
-                                            Some(rec.path.clone())
-                                        } else {
-                                            None
-                                        };
-
-                                        // Preview box
-                                        let thumb_size = Vec2::new(card_w - 12.0, 118.0);
-                                        if let Some(p) = preview_path {
-                                            if let Some(tex) = self.get_or_load_texture(ctx, &p) {
-                                                let img_size = fit_aspect(tex.size_vec2(), thumb_size);
-                                                ui.centered_and_justified(|ui| {
-                                                    let resp = ui.add(
-                                                        egui::Image::new(
-                                                            egui::load::SizedTexture::new(
-                                                                tex.id(),
-                                                                img_size,
-                                                            ),
-                                                        )
-                                                        .sense(egui::Sense::click()),
-                                                    );
-                                                    if resp.clicked() {
-                                                        self.selected_file_id = Some(rec.id);
-                                                    }
-                                                    if resp.double_clicked() {
-                                                        open_path = Some(rec.path.clone());
-                                                    }
-                                                });
-                                            } else {
-                                                ui.allocate_ui(thumb_size, |ui| {
-                                                    ui.centered_and_justified(|ui| {
-                                                        ui.label("Loading preview...");
-                                                    });
-                                                });
-                                            }
-                                        } else {
-                                            ui.allocate_ui(thumb_size, |ui| {
-                                                ui.centered_and_justified(|ui| {
-                                                    let placeholder = match rec.category.as_str() {
-                                                        "video" => "🎬 Video",
-                                                        "audio" => "🎵 Audio",
-                                                        "folder" => "📁 Folder",
-                                                        "document" => "📄 Document",
-                                                        "archive" => "📦 Archive",
-                                                        _ => "File",
-                                                    };
-                                                    if ui.button(placeholder).clicked() {
-                                                        self.selected_file_id = Some(rec.id);
-                                                    }
-                                                });
-                                            });
-                                        }
-
-                                        ui.add_space(4.0);
-                                        let short_name = truncate_str(&rec.name, 28);
-                                        if ui
-                                            .link(RichText::new(short_name).strong().small())
-                                            .on_hover_text(&rec.path)
-                                            .clicked()
-                                        {
-                                            open_path = Some(rec.path.clone());
-                                        }
-                                        ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "{} • {}",
-                                                    rec.drive,
-                                                    format_bytes(rec.size_bytes)
-                                                ))
-                                                .small()
-                                                .color(Color32::LIGHT_GRAY),
-                                            );
-                                            if rec.duration_sec.is_some() {
-                                                ui.label(
-                                                    RichText::new(format_duration(rec.duration_sec))
-                                                        .small()
-                                                        .color(Color32::from_rgb(130, 215, 255)),
-                                                );
-                                            }
-                                            if ui.small_button("📂").on_hover_text("Open folder").clicked() {
-                                                reveal_path = Some(rec.path.clone());
-                                            }
-                                        });
-                                    });
+                                let rec = &self.search_tabs[self.active_search_tab].results[idx];
+                                let label = format!(
+                                    "{} {}",
+                                    category_icon(&rec.category),
+                                    truncate_str(&rec.name, 30)
+                                );
+                                let resp = ui.add_sized(
+                                    [col_w - 6.0, row_height],
+                                    egui::SelectableLabel::new(selected_id == Some(rec.id), label),
+                                );
+                                if resp.clicked() {
+                                    actions.push(ItemAction::Select(rec.clone()));
+                                }
+                                if resp.double_clicked() {
+                                    actions.push(ItemAction::Open(rec.clone()));
+                                }
+                                attach_item_context_menu(&resp, rec, &mut actions);
                             }
                         });
-                        ui.add_space(4.0);
                     }
                 });
         });
 
-        for file in probe_queue {
-            self.request_video_probe(&file);
-        }
-        if let Some(p) = open_path {
-            if let Err(e) = open_file(&p) {
-                self.status_line = e;
-            }
-        }
-        if let Some(p) = reveal_path {
-            if let Err(e) = reveal_in_folder(&p) {
-                self.status_line = e;
-            }
+        if !actions.is_empty() {
+            self.handle_item_actions(ctx, actions);
         }
     }
 
+    fn ui_icon_grid_view(&mut self, ctx: &Context, ui: &mut egui::Ui) {
+        let (base_w, base_h, base_thumb_h) = self.config.view_mode.base_card_dims();
+        let scale = self.config.thumb_scale.clamp(0.55, 2.2);
+        let card_w = (base_w * scale).clamp(105.0, 520.0);
+        let card_h = (base_h * scale).clamp(96.0, 420.0);
+        let thumb_h = (base_thumb_h * scale).clamp(48.0, 320.0);
+        let spacing = 8.0;
+        let cols = ((ui.available_width() / (card_w + spacing)).floor() as usize).max(1);
+
+        let mut actions: Vec<ItemAction> = Vec::new();
+        let mut probe_queue: Vec<FileRecord> = Vec::new();
+        let selected_id = self.search_tabs[self.active_search_tab].selected_file_id;
+
+        if self.config.group_by == GroupBy::None {
+            let total_items = self.search_tabs[self.active_search_tab].results.len();
+            let total_rows = (total_items + cols - 1) / cols;
+
+            ui.push_id("icon_grid_flat", |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show_rows(ui, card_h + spacing, total_rows, |ui, row_range| {
+                        for row_idx in row_range {
+                            ui.horizontal(|ui| {
+                                for col_idx in 0..cols {
+                                    let idx = row_idx * cols + col_idx;
+                                    if idx >= total_items {
+                                        break;
+                                    }
+                                    let rec =
+                                        self.search_tabs[self.active_search_tab].results[idx].clone();
+                                    self.render_icon_card(
+                                        ctx,
+                                        ui,
+                                        &rec,
+                                        selected_id == Some(rec.id),
+                                        card_w,
+                                        card_h,
+                                        thumb_h,
+                                        &mut probe_queue,
+                                        &mut actions,
+                                    );
+                                }
+                            });
+                            ui.add_space(4.0);
+                        }
+                    });
+            });
+        } else {
+            let groups = group_results(
+                &self.search_tabs[self.active_search_tab].results,
+                self.config.group_by,
+            );
+            ui.push_id("icon_grid_grouped", |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (group_name, indices) in groups {
+                            let header = format!("{} ({})", group_name, indices.len());
+                            egui::CollapsingHeader::new(RichText::new(header).strong())
+                                .default_open(true)
+                                .show(ui, |ui| {
+                                    for chunk in indices.chunks(cols) {
+                                        ui.horizontal(|ui| {
+                                            for &idx in chunk {
+                                                let rec = self.search_tabs[self.active_search_tab]
+                                                    .results[idx]
+                                                    .clone();
+                                                self.render_icon_card(
+                                                    ctx,
+                                                    ui,
+                                                    &rec,
+                                                    selected_id == Some(rec.id),
+                                                    card_w,
+                                                    card_h,
+                                                    thumb_h,
+                                                    &mut probe_queue,
+                                                    &mut actions,
+                                                );
+                                            }
+                                        });
+                                        ui.add_space(4.0);
+                                    }
+                                });
+                        }
+                    });
+            });
+        }
+
+        for file in probe_queue {
+            self.request_video_probe(&file);
+        }
+        if !actions.is_empty() {
+            self.handle_item_actions(ctx, actions);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_icon_card(
+        &mut self,
+        ctx: &Context,
+        ui: &mut egui::Ui,
+        rec: &FileRecord,
+        is_selected: bool,
+        card_w: f32,
+        card_h: f32,
+        thumb_h: f32,
+        probe_queue: &mut Vec<FileRecord>,
+        actions: &mut Vec<ItemAction>,
+    ) {
+        let frame_fill = if is_selected {
+            Color32::from_rgb(38, 66, 98)
+        } else {
+            Color32::from_rgb(30, 33, 40)
+        };
+
+        let card_resp = egui::Frame::none()
+            .fill(frame_fill)
+            .rounding(6.0)
+            .inner_margin(6.0)
+            .show(ui, |ui| {
+                ui.set_width(card_w - 12.0);
+                ui.set_height(card_h - 12.0);
+
+                let preview_path = if rec.category == "video" {
+                    if rec.thumb_path.is_none()
+                        && probe_queue.len() < 3
+                        && !self.probing_ids.contains(&rec.id)
+                        && rec.probe_status.as_deref() != Some("failed")
+                    {
+                        probe_queue.push(rec.clone());
+                    }
+                    rec.thumb_path.clone()
+                } else if rec.category == "image" {
+                    Some(rec.path.clone())
+                } else {
+                    None
+                };
+
+                let thumb_size = Vec2::new(card_w - 12.0, thumb_h);
+                if let Some(p) = preview_path {
+                    if let Some(tex) = self.get_or_load_texture(ctx, &p) {
+                        let img_size = fit_aspect(tex.size_vec2(), thumb_size);
+                        ui.allocate_ui(thumb_size, |ui| {
+                            ui.centered_and_justified(|ui| {
+                                let resp = ui.add(
+                                    egui::Image::new(egui::load::SizedTexture::new(
+                                        tex.id(),
+                                        img_size,
+                                    ))
+                                    .sense(egui::Sense::click()),
+                                );
+                                if resp.clicked() {
+                                    actions.push(ItemAction::Select(rec.clone()));
+                                }
+                                if resp.double_clicked() {
+                                    actions.push(ItemAction::Open(rec.clone()));
+                                }
+                                attach_item_context_menu(&resp, rec, actions);
+                            });
+                        });
+                    } else {
+                        ui.allocate_ui(thumb_size, |ui| {
+                            ui.centered_and_justified(|ui| {
+                                ui.label(RichText::new("Loading...").small().color(Color32::GRAY));
+                            });
+                        });
+                    }
+                } else {
+                    ui.allocate_ui(thumb_size, |ui| {
+                        ui.centered_and_justified(|ui| {
+                            let placeholder = format!(
+                                "{} {}",
+                                category_icon(&rec.category),
+                                rec.category
+                            );
+                            let resp = ui.button(placeholder);
+                            if resp.clicked() {
+                                actions.push(ItemAction::Select(rec.clone()));
+                            }
+                            if resp.double_clicked() {
+                                actions.push(ItemAction::Open(rec.clone()));
+                            }
+                            attach_item_context_menu(&resp, rec, actions);
+                        });
+                    });
+                }
+
+                ui.add_space(3.0);
+                let max_chars = ((card_w / 7.5) as usize).max(12);
+                let name_resp = ui
+                    .add(
+                        egui::Label::new(RichText::new(truncate_str(&rec.name, max_chars)).strong().small())
+                            .sense(egui::Sense::click()),
+                    )
+                    .on_hover_text(&rec.path);
+                if name_resp.clicked() {
+                    actions.push(ItemAction::Select(rec.clone()));
+                }
+                if name_resp.double_clicked() {
+                    actions.push(ItemAction::Open(rec.clone()));
+                }
+                attach_item_context_menu(&name_resp, rec, actions);
+
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} • {}", rec.drive, format_bytes(rec.size_bytes)))
+                            .small()
+                            .color(Color32::LIGHT_GRAY),
+                    );
+                    if rec.duration_sec.is_some() {
+                        ui.label(
+                            RichText::new(format_duration(rec.duration_sec))
+                                .small()
+                                .color(Color32::from_rgb(130, 215, 255)),
+                        );
+                    }
+                });
+            })
+            .response;
+
+        attach_item_context_menu(&card_resp, rec, actions);
+    }
+
     fn ui_preview_pane(&mut self, ctx: &Context, ui: &mut egui::Ui) {
-        ui.heading("Preview");
+        ui.horizontal(|ui| {
+            ui.heading("Preview");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("×").on_hover_text("Hide Preview Pane (Alt+P)").clicked() {
+                    self.config.show_preview_pane = false;
+                    let _ = self.config.save();
+                }
+            });
+        });
         ui.separator();
 
-        let selected = self
+        let tab = &self.search_tabs[self.active_search_tab];
+        let selected = tab
             .selected_file_id
-            .and_then(|id| self.results.iter().find(|r| r.id == id).cloned());
+            .and_then(|id| tab.results.iter().find(|r| r.id == id).cloned());
 
         let Some(rec) = selected else {
             ui.add_space(30.0);
             ui.label(
-                RichText::new("Click any file or video to see its preview frame and details.")
-                    .color(Color32::GRAY),
+                RichText::new(
+                    "Click any file or video (or use ↑/↓ arrow keys) to see its preview frame and details.",
+                )
+                .color(Color32::GRAY),
             );
             return;
         };
@@ -953,7 +1695,7 @@ impl HanapApp {
         };
 
         let box_w = (ui.available_width() - 8.0).max(200.0);
-        let max_size = Vec2::new(box_w, 220.0);
+        let max_size = Vec2::new(box_w, 230.0);
 
         if let Some(p) = preview_path {
             if let Some(tex) = self.get_or_load_texture(ctx, &p) {
@@ -1025,25 +1767,24 @@ impl HanapApp {
         ui.label(RichText::new("Folder:").strong());
         ui.label(RichText::new(&rec.parent_dir).small().color(Color32::LIGHT_GRAY));
 
-        ui.add_space(12.0);
+        ui.add_space(10.0);
+        let mut actions: Vec<ItemAction> = Vec::new();
         ui.horizontal_wrapped(|ui| {
             if ui.button("▶ Open").clicked() {
-                if let Err(e) = open_file(&rec.path) {
-                    self.status_line = e;
-                }
+                actions.push(ItemAction::Open(rec.clone()));
             }
-            if ui.button("📂 Show in Explorer").clicked() {
-                if let Err(e) = reveal_in_folder(&rec.path) {
-                    self.status_line = e;
+            if ui.button("📂 Explorer").clicked() {
+                actions.push(ItemAction::RevealInExplorer(rec.path.clone()));
+            }
+            if rec.is_dir {
+                if ui.button("➕ New Tab").clicked() {
+                    actions.push(ItemAction::OpenFolderInNewTab(rec.path.clone()));
                 }
+            } else if ui.button("➕ Folder in Tab").clicked() {
+                actions.push(ItemAction::OpenFolderInNewTab(rec.parent_dir.clone()));
             }
             if rec.category == "video" && ui.button("🔄 Refresh Frame").clicked() {
-                if let Some(ref tp) = rec.thumb_path {
-                    let _ = std::fs::remove_file(tp);
-                    self.textures.remove(tp);
-                    self.failed_textures.remove(tp);
-                }
-                self.request_video_probe(&rec);
+                actions.push(ItemAction::RefreshVideoFrame(rec.clone()));
             }
         });
 
@@ -1052,8 +1793,11 @@ impl HanapApp {
             .button(RichText::new("🗑 Move to Recycle Bin").color(Color32::from_rgb(255, 130, 130)))
             .clicked()
         {
-            let path = rec.path.clone();
-            self.trash_and_forget(&path);
+            actions.push(ItemAction::Trash(rec.path.clone()));
+        }
+
+        if !actions.is_empty() {
+            self.handle_item_actions(ctx, actions);
         }
     }
 
@@ -1154,7 +1898,6 @@ impl HanapApp {
             );
             ui.separator();
 
-            // Show preview frame from the first file that has one
             if let Some(first) = group.files.first() {
                 let preview_path = if first.category == "video" {
                     first.thumb_path.clone()
@@ -1509,6 +2252,46 @@ impl HanapApp {
 
                     ui.add_space(16.0);
                     ui.separator();
+                    ui.heading("Windows 10 Explorer Integration ('Open in Hanap')");
+                    ui.label(
+                        RichText::new(
+                            "Adds 'Open in Hanap' when you right-click any folder, drive, or folder background in Windows Explorer (no admin rights needed).",
+                        )
+                        .small()
+                        .color(Color32::LIGHT_GRAY),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if self.context_menu_installed {
+                            ui.colored_label(
+                                Color32::from_rgb(120, 225, 145),
+                                "✔ 'Open in Hanap' is installed in Windows right-click menu",
+                            );
+                            if ui.button("Remove from Right-Click Menu").clicked() {
+                                match remove_windows_context_menu() {
+                                    Ok(msg) => {
+                                        self.context_menu_installed = false;
+                                        self.status_line = msg;
+                                    }
+                                    Err(e) => self.status_line = e,
+                                }
+                            }
+                        } else {
+                            ui.label("Not installed yet.");
+                            if ui.button("➕ Add 'Open in Hanap' to Windows Right-Click Menu").clicked() {
+                                match install_windows_context_menu() {
+                                    Ok(msg) => {
+                                        self.context_menu_installed = true;
+                                        self.status_line = msg;
+                                    }
+                                    Err(e) => self.status_line = e,
+                                }
+                            }
+                        }
+                    });
+
+                    ui.add_space(16.0);
+                    ui.separator();
                     ui.heading("Storage & Video Tools (Never uses C:\\ by default)");
                     ui.add_space(6.0);
 
@@ -1560,12 +2343,210 @@ impl HanapApp {
                             self.db = Some(d);
                         }
                         self.refresh_stats();
-                        self.refresh_search();
+                        self.mark_all_tabs_dirty();
+                        self.refresh_active_search();
                         self.status_line = "Settings saved.".to_string();
                     }
                 });
             });
         });
+    }
+}
+
+fn column_resizer(ui: &mut egui::Ui, width: &mut f32, min_w: f32, max_w: f32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(6.0, 22.0), egui::Sense::drag());
+    let hovered = resp.hovered() || resp.dragged();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    let color = if hovered {
+        Color32::from_rgb(125, 200, 255)
+    } else {
+        Color32::from_rgb(65, 70, 80)
+    };
+    ui.painter().line_segment(
+        [
+            egui::pos2(rect.center().x, rect.top() + 3.0),
+            egui::pos2(rect.center().x, rect.bottom() - 3.0),
+        ],
+        egui::Stroke::new(if hovered { 2.0 } else { 1.0 }, color),
+    );
+    if resp.dragged() {
+        *width = (*width + resp.drag_delta().x).clamp(min_w, max_w);
+    }
+    resp.drag_stopped()
+}
+
+fn render_details_row(
+    ui: &mut egui::Ui,
+    rec: &FileRecord,
+    is_selected: bool,
+    indent_offset: f32,
+    row_height: f32,
+    visible_cols: &[ColumnSpec],
+    actions: &mut Vec<ItemAction>,
+) {
+    let mut primary_resp: Option<egui::Response> = None;
+
+    ui.horizontal(|ui| {
+        for (i, col) in visible_cols.iter().enumerate() {
+            let w = if i == 0 {
+                (col.width - indent_offset).max(60.0)
+            } else {
+                col.width
+            };
+            let max_chars = ((w / 7.0) as usize).max(8);
+
+            if col.id == ColumnId::Name {
+                let label_text = format!(
+                    "{} {}",
+                    category_icon(&rec.category),
+                    truncate_str(&rec.name, max_chars)
+                );
+                let sel = ui
+                    .add_sized(
+                        [w, row_height],
+                        egui::SelectableLabel::new(is_selected, label_text),
+                    )
+                    .on_hover_text(&rec.path);
+                primary_resp = Some(sel);
+            } else {
+                let cell_text = format_column_cell(rec, col.id, max_chars);
+                let resp = ui.add_sized([w, row_height], egui::Label::new(cell_text));
+                if i == 0 && primary_resp.is_none() {
+                    primary_resp = Some(resp);
+                }
+            }
+            ui.add_space(6.0);
+        }
+    });
+
+    if let Some(resp) = primary_resp {
+        if resp.clicked() {
+            actions.push(ItemAction::Select(rec.clone()));
+        }
+        if resp.double_clicked() {
+            actions.push(ItemAction::Open(rec.clone()));
+        }
+        attach_item_context_menu(&resp, rec, actions);
+    }
+}
+
+fn format_column_cell(rec: &FileRecord, id: ColumnId, max_chars: usize) -> String {
+    match id {
+        ColumnId::Name => truncate_str(&rec.name, max_chars),
+        ColumnId::Drive => rec.drive.clone(),
+        ColumnId::Category => rec.category.clone(),
+        ColumnId::Extension => {
+            if rec.ext.is_empty() {
+                "—".to_string()
+            } else {
+                format!(".{}", rec.ext)
+            }
+        }
+        ColumnId::Size => {
+            if rec.is_dir {
+                "—".to_string()
+            } else {
+                format_bytes(rec.size_bytes)
+            }
+        }
+        ColumnId::Duration => format_duration(rec.duration_sec),
+        ColumnId::Resolution => format_resolution(rec.width, rec.height),
+        ColumnId::FrameWidth => rec.width.map(|v| v.to_string()).unwrap_or_else(|| "—".to_string()),
+        ColumnId::FrameHeight => rec.height.map(|v| v.to_string()).unwrap_or_else(|| "—".to_string()),
+        ColumnId::Codec => rec.codec.clone().unwrap_or_else(|| "—".to_string()),
+        ColumnId::Fps => rec
+            .fps
+            .map(|f| format!("{:.2} fps", f))
+            .unwrap_or_else(|| "—".to_string()),
+        ColumnId::Bitrate => rec
+            .bitrate_kbps
+            .map(|b| format!("{} kbps", b))
+            .unwrap_or_else(|| "—".to_string()),
+        ColumnId::Modified => format_timestamp(rec.modified_ts),
+        ColumnId::Created => format_timestamp(rec.created_ts),
+        ColumnId::FolderPath => truncate_str(&rec.parent_dir, max_chars),
+        ColumnId::FullPath => truncate_str(&rec.path, max_chars),
+    }
+}
+
+fn attach_item_context_menu(
+    resp: &egui::Response,
+    rec: &FileRecord,
+    actions: &mut Vec<ItemAction>,
+) {
+    resp.context_menu(|ui| {
+        if ui.button("▶ Open").clicked() {
+            actions.push(ItemAction::Open(rec.clone()));
+            ui.close_menu();
+        }
+        if rec.is_dir {
+            if ui.button("🔍 Open in Hanap").clicked() {
+                actions.push(ItemAction::OpenFolderInCurrentTab(rec.path.clone()));
+                ui.close_menu();
+            }
+            if ui.button("➕ Open in New Tab").clicked() {
+                actions.push(ItemAction::OpenFolderInNewTab(rec.path.clone()));
+                ui.close_menu();
+            }
+        } else {
+            if ui.button("🔍 Open Parent Folder in Hanap").clicked() {
+                actions.push(ItemAction::OpenFolderInCurrentTab(rec.parent_dir.clone()));
+                ui.close_menu();
+            }
+            if ui.button("➕ Open Parent in New Tab").clicked() {
+                actions.push(ItemAction::OpenFolderInNewTab(rec.parent_dir.clone()));
+                ui.close_menu();
+            }
+        }
+        if ui.button("📂 Open File Location (Explorer)").clicked() {
+            actions.push(ItemAction::RevealInExplorer(rec.path.clone()));
+            ui.close_menu();
+        }
+        ui.separator();
+        if ui.button("📋 Copy Full Path").clicked() {
+            actions.push(ItemAction::CopyText(rec.path.clone(), "full path"));
+            ui.close_menu();
+        }
+        if ui.button("📋 Copy File Name").clicked() {
+            actions.push(ItemAction::CopyText(rec.name.clone(), "file name"));
+            ui.close_menu();
+        }
+        if rec.category == "video" && ui.button("🔄 Refresh Preview Frame").clicked() {
+            actions.push(ItemAction::RefreshVideoFrame(rec.clone()));
+            ui.close_menu();
+        }
+        ui.separator();
+        if ui
+            .button(RichText::new("🗑 Move to Recycle Bin").color(Color32::from_rgb(255, 130, 130)))
+            .clicked()
+        {
+            actions.push(ItemAction::Trash(rec.path.clone()));
+            ui.close_menu();
+        }
+    });
+}
+
+fn group_results(results: &[FileRecord], group_by: GroupBy) -> Vec<(String, Vec<usize>)> {
+    let now_ts = chrono::Utc::now().timestamp();
+    let mut map: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (idx, rec) in results.iter().enumerate() {
+        let key = group_label_for(rec, group_by, now_ts);
+        map.entry(key).or_default().push(idx);
+    }
+    map.into_iter().collect()
+}
+
+fn category_icon(cat: &str) -> &'static str {
+    match cat {
+        "video" => "🎬",
+        "image" => "🖼",
+        "audio" => "🎵",
+        "folder" => "📁",
+        "archive" => "📦",
+        "document" => "📄",
+        _ => "•",
     }
 }
 

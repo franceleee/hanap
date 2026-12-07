@@ -5,7 +5,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OpenFlags};
 
 use crate::models::{
-    DriveConfig, DriveStats, FileRecord, SearchQuery, SortField, SortOrder, SqlQueryResult,
+    ColumnId, DriveConfig, DriveStats, FileRecord, SearchQuery, SortOrder, SqlQueryResult,
 };
 
 const SCHEMA_SQL: &str = include_str!("../sql/01_schema.sql");
@@ -24,6 +24,13 @@ impl Database {
             .map_err(|e| e.to_string())?;
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("SQLite schema error: {}", e))?;
+        // Auto-migrate existing databases safely (ignores error if column already exists)
+        let _ = conn.execute(
+            "ALTER TABLE files ADD COLUMN created_ts INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute("ALTER TABLE videos ADD COLUMN fps REAL", []);
+        let _ = conn.execute("ALTER TABLE videos ADD COLUMN bitrate_kbps INTEGER", []);
         Ok(Self { conn })
     }
 
@@ -111,7 +118,7 @@ impl Database {
 
     pub fn upsert_file_batch(
         &mut self,
-        batch: &[(String, String, String, String, String, String, bool, i64, i64, i64)],
+        batch: &[(String, String, String, String, String, String, bool, i64, i64, i64, i64)],
     ) -> Result<(), String> {
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
         {
@@ -119,8 +126,8 @@ impl Database {
                 .prepare_cached(
                     "INSERT INTO files (
                         path, name, parent_dir, drive, ext, category,
-                        is_dir, size_bytes, modified_ts, indexed_ts
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                        is_dir, size_bytes, modified_ts, created_ts, indexed_ts
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                      ON CONFLICT(path) DO UPDATE SET
                         name = excluded.name,
                         parent_dir = excluded.parent_dir,
@@ -130,6 +137,7 @@ impl Database {
                         is_dir = excluded.is_dir,
                         size_bytes = excluded.size_bytes,
                         modified_ts = excluded.modified_ts,
+                        created_ts = excluded.created_ts,
                         indexed_ts = excluded.indexed_ts,
                         partial_hash = CASE
                             WHEN files.size_bytes != excluded.size_bytes
@@ -161,7 +169,8 @@ impl Database {
                         if item.6 { 1 } else { 0 },
                         item.7,
                         item.8,
-                        item.9
+                        item.9,
+                        item.10
                     ])
                     .map_err(|e| e.to_string())?;
 
@@ -215,8 +224,9 @@ impl Database {
     pub fn search(&self, q: &SearchQuery) -> Result<Vec<FileRecord>, String> {
         let mut sql = String::from(
             "SELECT f.id, f.path, f.name, f.parent_dir, f.drive, f.ext, f.category,
-                    f.is_dir, f.size_bytes, f.modified_ts,
-                    v.duration_sec, v.width, v.height, v.codec, v.thumb_path, v.probe_status
+                    f.is_dir, f.size_bytes, f.modified_ts, f.created_ts,
+                    v.duration_sec, v.width, v.height, v.codec, v.fps, v.bitrate_kbps,
+                    v.thumb_path, v.probe_status
              FROM files f
              LEFT JOIN videos v ON v.file_id = f.id
              WHERE 1=1",
@@ -247,26 +257,74 @@ impl Database {
             bind_values.push(drv.clone());
         }
 
+        if let Some(ref folder) = q.folder_filter {
+            let clean = folder.trim().trim_end_matches(['\\', '/']);
+            if !clean.is_empty() {
+                let sep = if clean.contains('\\') || clean.ends_with(':') {
+                    '\\'
+                } else {
+                    '/'
+                };
+                let exact = if clean.ends_with(':') {
+                    format!("{}{}", clean, sep)
+                } else {
+                    clean.to_string()
+                };
+                let prefix = format!("{}{}%", clean, sep);
+                let idx1 = bind_values.len() + 1;
+                let idx2 = bind_values.len() + 2;
+                sql.push_str(&format!(
+                    " AND (f.parent_dir = ?{} COLLATE NOCASE OR f.parent_dir LIKE ?{} COLLATE NOCASE)",
+                    idx1, idx2
+                ));
+                bind_values.push(exact);
+                bind_values.push(prefix);
+            }
+        }
+
         let dir = match q.sort_order {
             SortOrder::Asc => "ASC",
             SortOrder::Desc => "DESC",
         };
 
         let order_clause = match q.sort_field {
-            SortField::Name => format!("f.name COLLATE NOCASE {}", dir),
-            SortField::Duration => {
-                // Keep videos with known durations at the top regardless of ASC/DESC
-                format!(
-                    "CASE WHEN v.duration_sec IS NULL THEN 1 ELSE 0 END ASC, v.duration_sec {}, f.name COLLATE NOCASE ASC",
-                    dir
-                )
-            }
-            SortField::Size => format!("f.size_bytes {}", dir),
-            SortField::Modified => format!("f.modified_ts {}", dir),
-            SortField::Resolution => format!(
+            ColumnId::Name => format!("f.name COLLATE NOCASE {}", dir),
+            ColumnId::Drive => format!("f.drive {}, f.name COLLATE NOCASE ASC", dir),
+            ColumnId::Category => format!("f.category {}, f.name COLLATE NOCASE ASC", dir),
+            ColumnId::Extension => format!("f.ext COLLATE NOCASE {}, f.name COLLATE NOCASE ASC", dir),
+            ColumnId::Size => format!("f.size_bytes {}", dir),
+            ColumnId::Duration => format!(
+                "CASE WHEN v.duration_sec IS NULL THEN 1 ELSE 0 END ASC, v.duration_sec {}, f.name COLLATE NOCASE ASC",
+                dir
+            ),
+            ColumnId::Resolution => format!(
                 "CASE WHEN v.height IS NULL THEN 1 ELSE 0 END ASC, (COALESCE(v.width,0) * COALESCE(v.height,0)) {}",
                 dir
             ),
+            ColumnId::FrameWidth => format!(
+                "CASE WHEN v.width IS NULL THEN 1 ELSE 0 END ASC, v.width {}",
+                dir
+            ),
+            ColumnId::FrameHeight => format!(
+                "CASE WHEN v.height IS NULL THEN 1 ELSE 0 END ASC, v.height {}",
+                dir
+            ),
+            ColumnId::Codec => format!(
+                "CASE WHEN v.codec IS NULL THEN 1 ELSE 0 END ASC, v.codec COLLATE NOCASE {}",
+                dir
+            ),
+            ColumnId::Fps => format!(
+                "CASE WHEN v.fps IS NULL THEN 1 ELSE 0 END ASC, v.fps {}",
+                dir
+            ),
+            ColumnId::Bitrate => format!(
+                "CASE WHEN v.bitrate_kbps IS NULL THEN 1 ELSE 0 END ASC, v.bitrate_kbps {}",
+                dir
+            ),
+            ColumnId::Modified => format!("f.modified_ts {}", dir),
+            ColumnId::Created => format!("f.created_ts {}", dir),
+            ColumnId::FolderPath => format!("f.parent_dir COLLATE NOCASE {}", dir),
+            ColumnId::FullPath => format!("f.path COLLATE NOCASE {}", dir),
         };
 
         sql.push_str(&format!(" ORDER BY {} LIMIT {}", order_clause, q.limit));
@@ -312,6 +370,7 @@ impl Database {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update_video_meta(
         &self,
         file_id: i64,
@@ -319,6 +378,8 @@ impl Database {
         width: Option<i64>,
         height: Option<i64>,
         codec: Option<&str>,
+        fps: Option<f64>,
+        bitrate_kbps: Option<i64>,
         thumb_path: Option<&str>,
         status: &str,
     ) -> Result<(), String> {
@@ -329,10 +390,22 @@ impl Database {
                      width = ?2,
                      height = ?3,
                      codec = ?4,
-                     thumb_path = ?5,
-                     probe_status = ?6
-                 WHERE file_id = ?7",
-                params![duration_sec, width, height, codec, thumb_path, status, file_id],
+                     fps = ?5,
+                     bitrate_kbps = ?6,
+                     thumb_path = ?7,
+                     probe_status = ?8
+                 WHERE file_id = ?9",
+                params![
+                    duration_sec,
+                    width,
+                    height,
+                    codec,
+                    fps,
+                    bitrate_kbps,
+                    thumb_path,
+                    status,
+                    file_id
+                ],
             )
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -396,8 +469,9 @@ impl Database {
             .prepare(
                 "SELECT f.full_hash,
                         f.id, f.path, f.name, f.parent_dir, f.drive, f.ext, f.category,
-                        f.is_dir, f.size_bytes, f.modified_ts,
-                        v.duration_sec, v.width, v.height, v.codec, v.thumb_path, v.probe_status
+                        f.is_dir, f.size_bytes, f.modified_ts, f.created_ts,
+                        v.duration_sec, v.width, v.height, v.codec, v.fps, v.bitrate_kbps,
+                        v.thumb_path, v.probe_status
                  FROM files f
                  LEFT JOIN videos v ON v.file_id = f.id
                  WHERE f.full_hash IS NOT NULL
@@ -427,12 +501,15 @@ impl Database {
                     is_dir: row.get::<_, i64>(8)? != 0,
                     size_bytes: row.get(9)?,
                     modified_ts: row.get(10)?,
-                    duration_sec: row.get(11)?,
-                    width: row.get(12)?,
-                    height: row.get(13)?,
-                    codec: row.get(14)?,
-                    thumb_path: row.get(15)?,
-                    probe_status: row.get(16)?,
+                    created_ts: row.get(11)?,
+                    duration_sec: row.get(12)?,
+                    width: row.get(13)?,
+                    height: row.get(14)?,
+                    codec: row.get(15)?,
+                    fps: row.get(16)?,
+                    bitrate_kbps: row.get(17)?,
+                    thumb_path: row.get(18)?,
+                    probe_status: row.get(19)?,
                 };
                 Ok((hash, rec))
             })
@@ -512,11 +589,14 @@ fn map_file_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileRecord> {
         is_dir: row.get::<_, i64>(7)? != 0,
         size_bytes: row.get(8)?,
         modified_ts: row.get(9)?,
-        duration_sec: row.get(10)?,
-        width: row.get(11)?,
-        height: row.get(12)?,
-        codec: row.get(13)?,
-        thumb_path: row.get(14)?,
-        probe_status: row.get(15)?,
+        created_ts: row.get(10)?,
+        duration_sec: row.get(11)?,
+        width: row.get(12)?,
+        height: row.get(13)?,
+        codec: row.get(14)?,
+        fps: row.get(15)?,
+        bitrate_kbps: row.get(16)?,
+        thumb_path: row.get(17)?,
+        probe_status: row.get(18)?,
     })
 }

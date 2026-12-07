@@ -50,24 +50,153 @@ impl FileCategory {
     ];
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SortField {
+/// Every available Windows Explorer-style column in Details view (also used for sorting).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColumnId {
     Name,
-    Duration,
+    Drive,
+    Category,
+    Extension,
     Size,
-    Modified,
+    Duration,
     Resolution,
+    FrameWidth,
+    FrameHeight,
+    Codec,
+    Fps,
+    Bitrate,
+    Modified,
+    Created,
+    FolderPath,
+    FullPath,
 }
 
-impl SortField {
+impl ColumnId {
     pub fn label(&self) -> &'static str {
         match self {
-            SortField::Name => "Name",
-            SortField::Duration => "Video Length",
-            SortField::Size => "File Size",
-            SortField::Modified => "Date Modified",
-            SortField::Resolution => "Resolution",
+            ColumnId::Name => "Name",
+            ColumnId::Drive => "Drive",
+            ColumnId::Category => "Type",
+            ColumnId::Extension => "Extension",
+            ColumnId::Size => "Size",
+            ColumnId::Duration => "Length",
+            ColumnId::Resolution => "Resolution",
+            ColumnId::FrameWidth => "Frame width",
+            ColumnId::FrameHeight => "Frame height",
+            ColumnId::Codec => "Video codec",
+            ColumnId::Fps => "Frame rate",
+            ColumnId::Bitrate => "Bitrate",
+            ColumnId::Modified => "Date modified",
+            ColumnId::Created => "Date created",
+            ColumnId::FolderPath => "Folder path",
+            ColumnId::FullPath => "Full path",
         }
+    }
+
+    pub fn default_width(&self) -> f32 {
+        match self {
+            ColumnId::Name => 320.0,
+            ColumnId::Drive => 58.0,
+            ColumnId::Category => 80.0,
+            ColumnId::Extension => 72.0,
+            ColumnId::Size => 88.0,
+            ColumnId::Duration => 86.0,
+            ColumnId::Resolution => 100.0,
+            ColumnId::FrameWidth => 90.0,
+            ColumnId::FrameHeight => 94.0,
+            ColumnId::Codec => 85.0,
+            ColumnId::Fps => 82.0,
+            ColumnId::Bitrate => 95.0,
+            ColumnId::Modified => 132.0,
+            ColumnId::Created => 132.0,
+            ColumnId::FolderPath => 240.0,
+            ColumnId::FullPath => 320.0,
+        }
+    }
+
+    pub fn min_width(&self) -> f32 {
+        match self {
+            ColumnId::Name => 100.0,
+            ColumnId::Drive => 42.0,
+            ColumnId::FolderPath | ColumnId::FullPath => 90.0,
+            _ => 55.0,
+        }
+    }
+
+    pub fn max_width(&self) -> f32 {
+        match self {
+            ColumnId::Name | ColumnId::FolderPath | ColumnId::FullPath => 900.0,
+            _ => 300.0,
+        }
+    }
+
+    pub const ALL: [ColumnId; 16] = [
+        ColumnId::Name,
+        ColumnId::Drive,
+        ColumnId::Duration,
+        ColumnId::Resolution,
+        ColumnId::Size,
+        ColumnId::Modified,
+        ColumnId::Category,
+        ColumnId::Extension,
+        ColumnId::Created,
+        ColumnId::FrameWidth,
+        ColumnId::FrameHeight,
+        ColumnId::Codec,
+        ColumnId::Fps,
+        ColumnId::Bitrate,
+        ColumnId::FolderPath,
+        ColumnId::FullPath,
+    ];
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ColumnSpec {
+    pub id: ColumnId,
+    pub visible: bool,
+    pub width: f32,
+}
+
+pub fn default_column_specs() -> Vec<ColumnSpec> {
+    ColumnId::ALL
+        .iter()
+        .map(|&id| {
+            let visible = matches!(
+                id,
+                ColumnId::Name
+                    | ColumnId::Drive
+                    | ColumnId::Duration
+                    | ColumnId::Resolution
+                    | ColumnId::Size
+                    | ColumnId::Modified
+            );
+            ColumnSpec {
+                id,
+                visible,
+                width: id.default_width(),
+            }
+        })
+        .collect()
+}
+
+/// Ensures any newly added ColumnId variants exist in a loaded config's column list.
+pub fn normalize_column_specs(specs: &mut Vec<ColumnSpec>) {
+    if specs.is_empty() {
+        *specs = default_column_specs();
+        return;
+    }
+    for &id in &ColumnId::ALL {
+        if !specs.iter().any(|c| c.id == id) {
+            specs.push(ColumnSpec {
+                id,
+                visible: false,
+                width: id.default_width(),
+            });
+        }
+    }
+    // Name is always visible (just like Windows Explorer)
+    if let Some(name_col) = specs.iter_mut().find(|c| c.id == ColumnId::Name) {
+        name_col.visible = true;
     }
 }
 
@@ -95,8 +224,88 @@ impl SortOrder {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
-    ListWithPreview,
-    ThumbnailGrid,
+    ExtraLargeIcons,
+    #[serde(alias = "ThumbnailGrid")]
+    LargeIcons,
+    MediumIcons,
+    SmallIcons,
+    List,
+    #[serde(alias = "ListWithPreview")]
+    Details,
+}
+
+impl ViewMode {
+    pub fn label(&self) -> &'static str {
+        match self {
+            ViewMode::ExtraLargeIcons => "Extra Large Icons",
+            ViewMode::LargeIcons => "Large Icons",
+            ViewMode::MediumIcons => "Medium Icons",
+            ViewMode::SmallIcons => "Small Icons",
+            ViewMode::List => "List",
+            ViewMode::Details => "Details",
+        }
+    }
+
+    pub fn is_icon_grid(&self) -> bool {
+        matches!(
+            self,
+            ViewMode::ExtraLargeIcons
+                | ViewMode::LargeIcons
+                | ViewMode::MediumIcons
+                | ViewMode::SmallIcons
+        )
+    }
+
+    pub fn base_card_dims(&self) -> (f32, f32, f32) {
+        match self {
+            ViewMode::ExtraLargeIcons => (300.0, 245.0, 175.0),
+            ViewMode::LargeIcons => (220.0, 195.0, 122.0),
+            ViewMode::MediumIcons => (165.0, 155.0, 88.0),
+            ViewMode::SmallIcons => (130.0, 118.0, 58.0),
+            ViewMode::List | ViewMode::Details => (220.0, 195.0, 122.0),
+        }
+    }
+
+    pub const ALL: [ViewMode; 6] = [
+        ViewMode::ExtraLargeIcons,
+        ViewMode::LargeIcons,
+        ViewMode::MediumIcons,
+        ViewMode::SmallIcons,
+        ViewMode::List,
+        ViewMode::Details,
+    ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GroupBy {
+    None,
+    Drive,
+    Category,
+    Duration,
+    Size,
+    Modified,
+}
+
+impl GroupBy {
+    pub fn label(&self) -> &'static str {
+        match self {
+            GroupBy::None => "None",
+            GroupBy::Drive => "Drive",
+            GroupBy::Category => "Category",
+            GroupBy::Duration => "Video Length",
+            GroupBy::Size => "File Size",
+            GroupBy::Modified => "Date Modified",
+        }
+    }
+
+    pub const ALL: [GroupBy; 6] = [
+        GroupBy::None,
+        GroupBy::Drive,
+        GroupBy::Category,
+        GroupBy::Duration,
+        GroupBy::Size,
+        GroupBy::Modified,
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,10 +374,13 @@ pub struct FileRecord {
     pub is_dir: bool,
     pub size_bytes: i64,
     pub modified_ts: i64,
+    pub created_ts: i64,
     pub duration_sec: Option<f64>,
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub codec: Option<String>,
+    pub fps: Option<f64>,
+    pub bitrate_kbps: Option<i64>,
     pub thumb_path: Option<String>,
     pub probe_status: Option<String>,
 }
@@ -178,7 +390,8 @@ pub struct SearchQuery {
     pub text: String,
     pub category: FileCategory,
     pub drive_filter: Option<String>,
-    pub sort_field: SortField,
+    pub folder_filter: Option<String>,
+    pub sort_field: ColumnId,
     pub sort_order: SortOrder,
     pub limit: usize,
 }
@@ -189,7 +402,8 @@ impl Default for SearchQuery {
             text: String::new(),
             category: FileCategory::All,
             drive_filter: None,
-            sort_field: SortField::Modified,
+            folder_filter: None,
+            sort_field: ColumnId::Modified,
             sort_order: SortOrder::Desc,
             limit: 2000,
         }

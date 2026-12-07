@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS files (
     is_dir          INTEGER NOT NULL DEFAULT 0,
     size_bytes      INTEGER NOT NULL DEFAULT 0,
     modified_ts     INTEGER NOT NULL DEFAULT 0, -- Unix timestamp (seconds)
+    created_ts      INTEGER NOT NULL DEFAULT 0, -- Unix timestamp (seconds)
     partial_hash    TEXT,                   -- Fast 64KB start+end fingerprint (used for duplicate check)
     full_hash       TEXT,                   -- Exact BLAKE3 file fingerprint (confirms true duplicates)
     indexed_ts      INTEGER NOT NULL DEFAULT 0  -- When Hanap last saw this file during a scan
@@ -49,6 +50,8 @@ CREATE TABLE IF NOT EXISTS videos (
     width           INTEGER,                -- Video width in pixels (e.g. 1920)
     height          INTEGER,                -- Video height in pixels (e.g. 1080)
     codec           TEXT,                   -- Video codec (e.g. h264, hevc)
+    fps             REAL,                   -- Video frame rate (e.g. 29.97, 60.0)
+    bitrate_kbps    INTEGER,                -- Video bitrate in kbps
     thumb_path      TEXT,                   -- Path to cached single-frame JPEG preview on E:\ or A:\
     probe_status    TEXT NOT NULL DEFAULT 'pending', -- pending, ok, failed
     FOREIGN KEY (file_id) REFERENCES files(id) ON DELETE CASCADE

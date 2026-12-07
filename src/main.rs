@@ -13,10 +13,16 @@ mod video;
 use app::HanapApp;
 
 fn main() -> eframe::Result<()> {
+    // Optional folder/drive argument passed from Windows Explorer's "Open in Hanap" right-click menu.
+    let initial_folder = std::env::args()
+        .nth(1)
+        .map(|s| s.trim().trim_matches('"').to_string())
+        .filter(|s| !s.is_empty());
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Hanap — Fast File & Video Search")
-            .with_inner_size([1360.0, 840.0])
+            .with_inner_size([1380.0, 860.0])
             .with_min_inner_size([960.0, 600.0]),
         ..Default::default()
     };
@@ -24,6 +30,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Hanap",
         options,
-        Box::new(|cc| Ok(Box::new(HanapApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(HanapApp::new(cc, initial_folder)))),
     )
 }
