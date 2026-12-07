@@ -20,6 +20,10 @@ fn default_group_by() -> GroupBy {
     GroupBy::None
 }
 
+fn default_ui_font_size() -> f32 {
+    15.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     /// Where Hanap stores its SQLite database and thumbnail cache.
@@ -46,6 +50,9 @@ pub struct AppConfig {
     pub column_specs: Vec<ColumnSpec>,
     /// Ambient seasonal flourish effect.
     pub flourish_mode: FlourishMode,
+    /// Base UI font size in logical pixels.
+    #[serde(default = "default_ui_font_size")]
+    pub ui_font_size: f32,
     /// Minimum file size in KB for duplicate scanning (default 100 KB).
     pub duplicate_min_kb: u64,
     /// Skip system / noisy folders when scanning.
@@ -67,6 +74,7 @@ impl Default for AppConfig {
             group_by: GroupBy::None,
             column_specs: default_column_specs(),
             flourish_mode: FlourishMode::Auto,
+            ui_font_size: default_ui_font_size(),
             duplicate_min_kb: 100,
             ignored_folder_names: vec![
                 "$Recycle.Bin".to_string(),

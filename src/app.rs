@@ -17,6 +17,7 @@ use crate::models::{
     ViewMode,
 };
 use crate::scanner::{scan_drive_in_background, start_live_watcher};
+use crate::theme;
 use crate::util::{
     extract_drive_label, format_bytes, format_duration, format_resolution, format_timestamp,
     group_label_for, install_windows_context_menu, is_windows_context_menu_installed,
@@ -183,9 +184,10 @@ pub struct HanapApp {
 
 impl HanapApp {
     pub fn new(cc: &eframe::CreationContext<'_>, initial_folder: Option<String>) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        theme::configure_fonts(&cc.egui_ctx);
 
         let config = AppConfig::load();
+        theme::apply_theme(&cc.egui_ctx, config.ui_font_size);
         let _ = config.ensure_data_dirs();
 
         let (bg_tx, bg_rx) = crossbeam_channel::unbounded();
@@ -643,85 +645,100 @@ impl eframe::App for HanapApp {
         }
 
         // Top Navigation Bar
-        egui::TopBottomPanel::top("top_nav").show(ctx, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("HANAP")
-                        .strong()
-                        .size(18.0)
-                        .color(Color32::from_rgb(125, 200, 255)),
-                );
-                ui.separator();
-
-                ui.selectable_value(&mut self.active_tab, ActiveTab::Search, "🔍 Search");
-                ui.selectable_value(
-                    &mut self.active_tab,
-                    ActiveTab::Duplicates,
-                    format!("♊ Duplicates ({})", self.duplicate_groups.len()),
-                );
-                ui.selectable_value(
-                    &mut self.active_tab,
-                    ActiveTab::SqlPlayground,
-                    "🗄 SQL Playground",
-                );
-                ui.selectable_value(
-                    &mut self.active_tab,
-                    ActiveTab::DrivesAndSettings,
-                    "⚙ Drives & Settings",
-                );
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let prev_flourish = self.config.flourish_mode;
-                    egui::ComboBox::from_label("✨")
-                        .selected_text(self.config.flourish_mode.label())
-                        .show_ui(ui, |ui| {
-                            for m in FlourishMode::ALL {
-                                ui.selectable_value(&mut self.config.flourish_mode, m, m.label());
-                            }
-                        });
-                    if self.config.flourish_mode != prev_flourish {
-                        let _ = self.config.save();
-                    }
-
+        egui::TopBottomPanel::top("top_nav")
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::BG_PANEL)
+                    .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(theme::semibold("HANAP", 18.0).color(theme::ACCENT));
                     ui.separator();
-                    ui.label(
-                        RichText::new(format!(
-                            "{} files  |  {} videos",
-                            self.total_files, self.total_videos
-                        ))
-                        .small()
-                        .color(Color32::LIGHT_GRAY),
+
+                    ui.selectable_value(&mut self.active_tab, ActiveTab::Search, "🔍 Search");
+                    ui.selectable_value(
+                        &mut self.active_tab,
+                        ActiveTab::Duplicates,
+                        format!("♊ Duplicates ({})", self.duplicate_groups.len()),
                     );
+                    ui.selectable_value(
+                        &mut self.active_tab,
+                        ActiveTab::SqlPlayground,
+                        "🗄 SQL Playground",
+                    );
+                    ui.selectable_value(
+                        &mut self.active_tab,
+                        ActiveTab::DrivesAndSettings,
+                        "⚙ Drives & Settings",
+                    );
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let prev_flourish = self.config.flourish_mode;
+                        egui::ComboBox::from_label("✨")
+                            .selected_text(self.config.flourish_mode.label())
+                            .show_ui(ui, |ui| {
+                                for m in FlourishMode::ALL {
+                                    ui.selectable_value(
+                                        &mut self.config.flourish_mode,
+                                        m,
+                                        m.label(),
+                                    );
+                                }
+                            });
+                        if self.config.flourish_mode != prev_flourish {
+                            let _ = self.config.save();
+                        }
+
+                        ui.separator();
+                        ui.label(
+                            RichText::new(format!(
+                                "{} files  |  {} videos",
+                                self.total_files, self.total_videos
+                            ))
+                            .small()
+                            .color(theme::TEXT_SECONDARY),
+                        );
+                    });
                 });
             });
-            ui.add_space(4.0);
-        });
 
         // Bottom Status Bar
-        egui::TopBottomPanel::bottom("bottom_status").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&self.status_line).small());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.pending_videos > 0 && !self.video_batch_running {
-                        if ui
-                            .small_button(format!(
-                                "Generate {} video previews",
-                                self.pending_videos
-                            ))
-                            .clicked()
-                        {
-                            self.start_video_batch_probe();
+        egui::TopBottomPanel::bottom("bottom_status")
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::BG_PANEL)
+                    .inner_margin(egui::Margin::symmetric(12.0, 5.0))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&self.status_line)
+                            .small()
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.pending_videos > 0 && !self.video_batch_running {
+                            if ui
+                                .small_button(format!(
+                                    "Generate {} video previews",
+                                    self.pending_videos
+                                ))
+                                .clicked()
+                            {
+                                self.start_video_batch_probe();
+                            }
+                        } else if self.video_batch_running {
+                            if ui.small_button("Stop preview scan").clicked() {
+                                self.video_batch_cancel.store(true, Ordering::Relaxed);
+                                self.video_batch_running = false;
+                            }
                         }
-                    } else if self.video_batch_running {
-                        if ui.small_button("Stop preview scan").clicked() {
-                            self.video_batch_cancel.store(true, Ordering::Relaxed);
-                            self.video_batch_running = false;
-                        }
-                    }
+                    });
                 });
             });
-        });
 
         // Main Content Area
         match self.active_tab {
@@ -832,15 +849,16 @@ impl HanapApp {
             ui.horizontal(|ui| {
                 for (idx, tab) in self.search_tabs.iter().enumerate() {
                     let selected = idx == self.active_search_tab;
-                    let fill = if selected {
-                        Color32::from_rgb(42, 66, 98)
+                    let (fill, stroke) = if selected {
+                        (theme::BG_SELECTED, egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE))
                     } else {
-                        Color32::from_rgb(32, 35, 42)
+                        (theme::BG_SURFACE, egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
                     };
                     egui::Frame::none()
                         .fill(fill)
-                        .rounding(4.0)
-                        .inner_margin(egui::Margin::symmetric(8.0, 3.0))
+                        .stroke(stroke)
+                        .rounding(6.0)
+                        .inner_margin(egui::Margin::symmetric(10.0, 4.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 if ui
@@ -880,7 +898,7 @@ impl HanapApp {
                     ui.label(
                         RichText::new(format!("📁 {}", folder))
                             .small()
-                            .color(Color32::from_rgb(130, 215, 255)),
+                            .color(theme::ACCENT_SOFT),
                     );
                     if ui
                         .small_button("⬆ Up")
@@ -928,7 +946,8 @@ impl HanapApp {
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut tab.query.text)
                         .hint_text("Search files, videos, or folders... (e.g. ext:mp4 size:>100mb -temp) (Ctrl+F)")
-                        .desired_width((ui.available_width() - 145.0).max(180.0)),
+                        .margin(egui::Margin::symmetric(10.0, 6.0))
+                        .desired_width((ui.available_width() - 155.0).max(180.0)),
                 );
                 if self.focus_search_once {
                     resp.request_focus();
@@ -944,7 +963,7 @@ impl HanapApp {
                 ui.label(
                     RichText::new(format!("{} items", tab.results.len()))
                         .small()
-                        .color(Color32::LIGHT_GRAY),
+                        .color(theme::TEXT_SECONDARY),
                 );
             });
 
@@ -1175,176 +1194,208 @@ impl HanapApp {
 
         let mut actions: Vec<ItemAction> = Vec::new();
         let selected_id = self.search_tabs[self.active_search_tab].selected_file_id;
-        let row_height = 24.0;
+        let row_height = (self.config.ui_font_size * 2.0).max(28.0);
+        let header_height = 30.0;
+        let header_font_size = (self.config.ui_font_size - 1.5).max(12.0);
+        let row_font_size = self.config.ui_font_size;
 
-        ui.push_id("details_h_scroll", |ui| {
-            egui::ScrollArea::horizontal()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    egui::Frame::none()
-                        .fill(Color32::from_rgb(34, 38, 46))
+        egui::Frame::none()
+            .fill(theme::BG_BASE)
+            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+            .rounding(6.0)
+            .inner_margin(egui::Margin::same(1.0))
+            .show(ui, |ui| {
+                ui.push_id("details_h_scroll", |ui| {
+                    egui::ScrollArea::horizontal()
+                        .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                for col in &mut self.config.column_specs {
-                                    if !col.visible {
-                                        continue;
-                                    }
-                                    let title = if sort_field == col.id {
-                                        format!("{} {}", col.id.label(), sort_arrow)
-                                    } else {
-                                        col.id.label().to_string()
-                                    };
-                                    let resp = details_header_cell(ui, col.width, 24.0, &title);
-                                    if resp.clicked() {
-                                        clicked_sort = Some(col.id);
-                                    }
-                                    resp.context_menu(|ui| {
-                                        if ui.button("↔ Size Column to Fit").clicked() {
-                                            autofit_col = Some(col.id);
-                                            ui.close_menu();
-                                        }
-                                        if ui.button("↔ Size All Columns to Fit").clicked() {
-                                            autofit_all = true;
-                                            ui.close_menu();
-                                        }
-                                        ui.separator();
-                                        ui.label(RichText::new("Columns").strong());
-                                        for &(cid, is_vis) in &menu_snapshot {
-                                            if cid == ColumnId::Name {
+                            let header_resp = egui::Frame::none()
+                                .fill(theme::BG_SURFACE)
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 0.0;
+                                        for col in &mut self.config.column_specs {
+                                            if !col.visible {
                                                 continue;
                                             }
-                                            let mut checked = is_vis;
-                                            if ui.checkbox(&mut checked, cid.label()).changed() {
-                                                toggle_col_id = Some(cid);
-                                                ui.close_menu();
+                                            let is_sorted = sort_field == col.id;
+                                            let title = if is_sorted {
+                                                format!("{} {}", col.id.label(), sort_arrow)
+                                            } else {
+                                                col.id.label().to_string()
+                                            };
+                                            let resp = details_header_cell(
+                                                ui,
+                                                col.width,
+                                                header_height,
+                                                &title,
+                                                is_sorted,
+                                                header_font_size,
+                                            );
+                                            if resp.clicked() {
+                                                clicked_sort = Some(col.id);
                                             }
-                                        }
-                                        ui.separator();
-                                        if ui.button("⚙ More… (Choose Details)").clicked() {
-                                            open_choose_details = true;
-                                            ui.close_menu();
-                                        }
-                                    });
-
-                                    let (drag_stopped, dbl_clicked) = column_resizer(
-                                        ui,
-                                        &mut col.width,
-                                        col.id.min_width(),
-                                        col.id.max_width(),
-                                    );
-                                    if drag_stopped {
-                                        save_columns = true;
-                                    }
-                                    if dbl_clicked {
-                                        autofit_col = Some(col.id);
-                                    }
-                                }
-                            });
-                        });
-
-                    if let Some(cid) = autofit_col {
-                        let results = &self.search_tabs[self.active_search_tab].results;
-                        if let Some(c) = self.config.column_specs.iter_mut().find(|c| c.id == cid) {
-                            c.width = autofit_column_width(ui, cid, results);
-                            save_columns = true;
-                        }
-                    }
-                    if autofit_all {
-                        let results = &self.search_tabs[self.active_search_tab].results;
-                        for c in &mut self.config.column_specs {
-                            if c.visible {
-                                c.width = autofit_column_width(ui, c.id, results);
-                            }
-                        }
-                        save_columns = true;
-                    }
-                    if let Some(cid) = toggle_col_id {
-                        if let Some(c) = self.config.column_specs.iter_mut().find(|c| c.id == cid) {
-                            c.visible = !c.visible;
-                            save_columns = true;
-                        }
-                    }
-                    if open_choose_details {
-                        self.show_choose_details = true;
-                    }
-                    if save_columns {
-                        let _ = self.config.save();
-                    }
-                    if let Some(sf) = clicked_sort {
-                        self.toggle_sort_column(sf);
-                    }
-
-                    ui.separator();
-
-                    let visible_cols: Vec<ColumnSpec> = self
-                        .config
-                        .column_specs
-                        .iter()
-                        .filter(|c| c.visible)
-                        .cloned()
-                        .collect();
-
-                    if self.config.group_by == GroupBy::None {
-                        let total_rows = self.search_tabs[self.active_search_tab].results.len();
-                        ui.push_id("details_flat_scroll", |ui| {
-                            egui::ScrollArea::vertical()
-                                .auto_shrink([false, false])
-                                .show_rows(ui, row_height, total_rows, |ui, row_range| {
-                                    ui.spacing_mut().item_spacing.y = 0.0;
-                                    for idx in row_range {
-                                        let rec =
-                                            &self.search_tabs[self.active_search_tab].results[idx];
-                                        render_details_row(
-                                            ui,
-                                            rec,
-                                            selected_id == Some(rec.id),
-                                            idx % 2 == 1,
-                                            0.0,
-                                            row_height,
-                                            &visible_cols,
-                                            &mut actions,
-                                        );
-                                    }
-                                });
-                        });
-                    } else {
-                        let groups = group_results(
-                            &self.search_tabs[self.active_search_tab].results,
-                            self.config.group_by,
-                        );
-                        ui.push_id("details_grouped_scroll", |ui| {
-                            egui::ScrollArea::vertical()
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.y = 0.0;
-                                    for (group_name, indices) in groups {
-                                        let header = format!("{} ({})", group_name, indices.len());
-                                        egui::CollapsingHeader::new(RichText::new(header).strong())
-                                            .default_open(true)
-                                            .show(ui, |ui| {
-                                                for (pos, idx) in indices.into_iter().enumerate() {
-                                                    let rec = &self.search_tabs
-                                                        [self.active_search_tab]
-                                                        .results[idx];
-                                                    render_details_row(
-                                                        ui,
-                                                        rec,
-                                                        selected_id == Some(rec.id),
-                                                        pos % 2 == 1,
-                                                        18.0,
-                                                        row_height,
-                                                        &visible_cols,
-                                                        &mut actions,
-                                                    );
+                                            resp.context_menu(|ui| {
+                                                if ui.button("↔ Size Column to Fit").clicked() {
+                                                    autofit_col = Some(col.id);
+                                                    ui.close_menu();
+                                                }
+                                                if ui.button("↔ Size All Columns to Fit").clicked() {
+                                                    autofit_all = true;
+                                                    ui.close_menu();
+                                                }
+                                                ui.separator();
+                                                ui.label(RichText::new("Columns").strong());
+                                                for &(cid, is_vis) in &menu_snapshot {
+                                                    if cid == ColumnId::Name {
+                                                        continue;
+                                                    }
+                                                    let mut checked = is_vis;
+                                                    if ui.checkbox(&mut checked, cid.label()).changed() {
+                                                        toggle_col_id = Some(cid);
+                                                        ui.close_menu();
+                                                    }
+                                                }
+                                                ui.separator();
+                                                if ui.button("⚙ More… (Choose Details)").clicked() {
+                                                    open_choose_details = true;
+                                                    ui.close_menu();
                                                 }
                                             });
+
+                                            let (drag_stopped, dbl_clicked) = column_resizer(
+                                                ui,
+                                                &mut col.width,
+                                                header_height,
+                                                col.id.min_width(),
+                                                col.id.max_width(),
+                                            );
+                                            if drag_stopped {
+                                                save_columns = true;
+                                            }
+                                            if dbl_clicked {
+                                                autofit_col = Some(col.id);
+                                            }
+                                        }
+                                    });
+                                })
+                                .response;
+
+                            ui.painter().hline(
+                                header_resp.rect.x_range(),
+                                header_resp.rect.bottom(),
+                                egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+                            );
+
+                            if let Some(cid) = autofit_col {
+                                let results = &self.search_tabs[self.active_search_tab].results;
+                                if let Some(c) =
+                                    self.config.column_specs.iter_mut().find(|c| c.id == cid)
+                                {
+                                    c.width = autofit_column_width(ui, cid, results);
+                                    save_columns = true;
+                                }
+                            }
+                            if autofit_all {
+                                let results = &self.search_tabs[self.active_search_tab].results;
+                                for c in &mut self.config.column_specs {
+                                    if c.visible {
+                                        c.width = autofit_column_width(ui, c.id, results);
                                     }
+                                }
+                                save_columns = true;
+                            }
+                            if let Some(cid) = toggle_col_id {
+                                if let Some(c) =
+                                    self.config.column_specs.iter_mut().find(|c| c.id == cid)
+                                {
+                                    c.visible = !c.visible;
+                                    save_columns = true;
+                                }
+                            }
+                            if open_choose_details {
+                                self.show_choose_details = true;
+                            }
+                            if save_columns {
+                                let _ = self.config.save();
+                            }
+                            if let Some(sf) = clicked_sort {
+                                self.toggle_sort_column(sf);
+                            }
+
+                            let visible_cols: Vec<ColumnSpec> = self
+                                .config
+                                .column_specs
+                                .iter()
+                                .filter(|c| c.visible)
+                                .cloned()
+                                .collect();
+
+                            if self.config.group_by == GroupBy::None {
+                                let total_rows =
+                                    self.search_tabs[self.active_search_tab].results.len();
+                                ui.push_id("details_flat_scroll", |ui| {
+                                    egui::ScrollArea::vertical()
+                                        .auto_shrink([false, false])
+                                        .show_rows(ui, row_height, total_rows, |ui, row_range| {
+                                            ui.spacing_mut().item_spacing.y = 0.0;
+                                            for idx in row_range {
+                                                let rec = &self.search_tabs[self.active_search_tab]
+                                                    .results[idx];
+                                                render_details_row(
+                                                    ui,
+                                                    rec,
+                                                    selected_id == Some(rec.id),
+                                                    0.0,
+                                                    row_height,
+                                                    row_font_size,
+                                                    &visible_cols,
+                                                    &mut actions,
+                                                );
+                                            }
+                                        });
                                 });
+                            } else {
+                                let groups = group_results(
+                                    &self.search_tabs[self.active_search_tab].results,
+                                    self.config.group_by,
+                                );
+                                ui.push_id("details_grouped_scroll", |ui| {
+                                    egui::ScrollArea::vertical()
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            ui.spacing_mut().item_spacing.y = 0.0;
+                                            for (group_name, indices) in groups {
+                                                let header =
+                                                    format!("{} ({})", group_name, indices.len());
+                                                egui::CollapsingHeader::new(
+                                                    RichText::new(header).strong(),
+                                                )
+                                                .default_open(true)
+                                                .show(ui, |ui| {
+                                                    for idx in indices {
+                                                        let rec = &self.search_tabs
+                                                            [self.active_search_tab]
+                                                            .results[idx];
+                                                        render_details_row(
+                                                            ui,
+                                                            rec,
+                                                            selected_id == Some(rec.id),
+                                                            18.0,
+                                                            row_height,
+                                                            row_font_size,
+                                                            &visible_cols,
+                                                            &mut actions,
+                                                        );
+                                                    }
+                                                });
+                                            }
+                                        });
+                                });
+                            }
                         });
-                    }
                 });
-        });
+            });
 
         if !actions.is_empty() {
             self.handle_item_actions(ctx, actions);
@@ -1495,8 +1546,8 @@ impl HanapApp {
     fn ui_compact_list_view(&mut self, ctx: &Context, ui: &mut egui::Ui) {
         let mut actions: Vec<ItemAction> = Vec::new();
         let selected_id = self.search_tabs[self.active_search_tab].selected_file_id;
-        let row_height = 22.0;
-        let col_w = 270.0;
+        let row_height = (self.config.ui_font_size * 1.9).max(26.0);
+        let col_w = 290.0;
         let cols = ((ui.available_width() / col_w).floor() as usize).max(1);
         let total_items = self.search_tabs[self.active_search_tab].results.len();
         let total_rows = (total_items + cols - 1) / cols;
@@ -1521,11 +1572,11 @@ impl HanapApp {
                                     Vec2::new(col_w - 6.0, row_height),
                                     label,
                                     if is_sel {
-                                        Some(Color32::from_rgb(38, 79, 120))
+                                        Some(theme::BG_SELECTED)
                                     } else {
                                         None
                                     },
-                                    Some(Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
+                                    Some(theme::BG_HOVER),
                                 )
                                 .on_hover_text(&rec.path);
                                 if resp.clicked() {
@@ -1655,19 +1706,20 @@ impl HanapApp {
         probe_queue: &mut Vec<FileRecord>,
         actions: &mut Vec<ItemAction>,
     ) {
-        let frame_fill = if is_selected {
-            Color32::from_rgb(38, 66, 98)
+        let (frame_fill, frame_stroke) = if is_selected {
+            (theme::BG_SELECTED, egui::Stroke::new(1.0_f32, theme::ACCENT))
         } else {
-            Color32::from_rgb(30, 33, 40)
+            (theme::BG_SURFACE, egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
         };
 
         let card_resp = egui::Frame::none()
             .fill(frame_fill)
-            .rounding(6.0)
-            .inner_margin(6.0)
+            .stroke(frame_stroke)
+            .rounding(8.0)
+            .inner_margin(8.0)
             .show(ui, |ui| {
-                ui.set_width(card_w - 12.0);
-                ui.set_height(card_h - 12.0);
+                ui.set_width(card_w - 16.0);
+                ui.set_height(card_h - 16.0);
 
                 let preview_path = if rec.category == "video" {
                     if rec.thumb_path.is_none()
@@ -1684,7 +1736,7 @@ impl HanapApp {
                     None
                 };
 
-                let thumb_size = Vec2::new(card_w - 12.0, thumb_h);
+                let thumb_size = Vec2::new(card_w - 16.0, thumb_h);
                 if let Some(p) = preview_path {
                     if let Some(tex) = self.get_or_load_texture(ctx, &p) {
                         let img_size = fit_aspect(tex.size_vec2(), thumb_size);
@@ -1709,7 +1761,7 @@ impl HanapApp {
                     } else {
                         ui.allocate_ui(thumb_size, |ui| {
                             ui.centered_and_justified(|ui| {
-                                ui.label(RichText::new("Loading...").small().color(Color32::GRAY));
+                                ui.label(RichText::new("Loading...").small().color(theme::TEXT_MUTED));
                             });
                         });
                     }
@@ -1753,13 +1805,13 @@ impl HanapApp {
                     ui.label(
                         RichText::new(format!("{} • {}", rec.drive, format_bytes(rec.size_bytes)))
                             .small()
-                            .color(Color32::LIGHT_GRAY),
+                            .color(theme::TEXT_SECONDARY),
                     );
                     if rec.duration_sec.is_some() {
                         ui.label(
                             RichText::new(format_duration(rec.duration_sec))
                                 .small()
-                                .color(Color32::from_rgb(130, 215, 255)),
+                                .color(theme::ACCENT_SOFT),
                         );
                     }
                 });
@@ -1792,7 +1844,7 @@ impl HanapApp {
                 RichText::new(
                     "Click any file or video (or use ↑/↓ arrow keys) to see its preview frame and details.",
                 )
-                .color(Color32::GRAY),
+                .color(theme::TEXT_MUTED),
             );
             return;
         };
@@ -1820,7 +1872,7 @@ impl HanapApp {
                 ui.label("Grabbing video frame...");
             } else if !self.ffmpeg_status.0 {
                 ui.colored_label(
-                    Color32::from_rgb(255, 195, 100),
+                    theme::WARNING,
                     "FFmpeg not found — set FFmpeg path in Drives & Settings to enable video frames.",
                 );
             } else if ui.button("Grab Preview Frame Now").clicked() {
@@ -1829,7 +1881,7 @@ impl HanapApp {
         } else {
             ui.label(
                 RichText::new(format!("No visual preview for {} files.", rec.category))
-                    .color(Color32::GRAY),
+                    .color(theme::TEXT_MUTED),
             );
         }
 
@@ -1876,7 +1928,7 @@ impl HanapApp {
 
         ui.add_space(6.0);
         ui.label(RichText::new("Folder:").strong());
-        ui.label(RichText::new(&rec.parent_dir).small().color(Color32::LIGHT_GRAY));
+        ui.label(RichText::new(&rec.parent_dir).small().color(theme::TEXT_SECONDARY));
 
         ui.add_space(10.0);
         let mut actions: Vec<ItemAction> = Vec::new();
@@ -1901,7 +1953,7 @@ impl HanapApp {
 
         ui.add_space(8.0);
         if ui
-            .button(RichText::new("🗑 Move to Recycle Bin").color(Color32::from_rgb(255, 130, 130)))
+            .button(RichText::new("🗑 Move to Recycle Bin").color(theme::DANGER))
             .clicked()
         {
             actions.push(ItemAction::Trash(rec.path.clone()));
@@ -1922,7 +1974,7 @@ impl HanapApp {
                 ui.add(egui::DragValue::new(&mut self.config.duplicate_min_kb).range(1..=1_048_576));
 
                 if self.dup_scanning {
-                    ui.label(RichText::new(&self.dup_progress_text).color(Color32::YELLOW));
+                    ui.label(RichText::new(&self.dup_progress_text).color(theme::WARNING));
                 } else if ui.button("🔍 Scan for Exact Duplicates").clicked() {
                     let _ = self.config.save();
                     self.dup_scanning = true;
@@ -2005,7 +2057,7 @@ impl HanapApp {
                     "Hanap never deletes files automatically. Review the preview and move extras to the Recycle Bin.",
                 )
                 .small()
-                .color(Color32::LIGHT_GRAY),
+                .color(theme::TEXT_SECONDARY),
             );
             ui.separator();
 
@@ -2034,15 +2086,16 @@ impl HanapApp {
                     .show(ui, |ui| {
                         for file in &group.files {
                             egui::Frame::none()
-                                .fill(Color32::from_rgb(30, 33, 40))
-                                .rounding(6.0)
-                                .inner_margin(8.0)
+                                .fill(theme::BG_SURFACE)
+                                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                                .rounding(8.0)
+                                .inner_margin(10.0)
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.label(
                                             RichText::new(&file.drive)
                                                 .strong()
-                                                .color(Color32::from_rgb(130, 215, 255)),
+                                                .color(theme::ACCENT_SOFT),
                                         );
                                         ui.label(RichText::new(&file.name).strong());
                                         if file.duration_sec.is_some() {
@@ -2052,7 +2105,7 @@ impl HanapApp {
                                     ui.label(
                                         RichText::new(&file.path)
                                             .small()
-                                            .color(Color32::LIGHT_GRAY),
+                                            .color(theme::TEXT_SECONDARY),
                                     );
                                     ui.horizontal(|ui| {
                                         if ui.small_button("▶ Open").clicked() {
@@ -2064,7 +2117,7 @@ impl HanapApp {
                                         if ui
                                             .small_button(
                                                 RichText::new("🗑 Move to Recycle Bin")
-                                                    .color(Color32::from_rgb(255, 130, 130)),
+                                                    .color(theme::DANGER),
                                             )
                                             .clicked()
                                         {
@@ -2092,7 +2145,7 @@ impl HanapApp {
                 ui.label(
                     RichText::new("Click any example to load and run it:")
                         .small()
-                        .color(Color32::LIGHT_GRAY),
+                        .color(theme::TEXT_SECONDARY),
                 );
                 ui.separator();
 
@@ -2106,7 +2159,7 @@ impl HanapApp {
                         self.sql_input = q.sql.to_string();
                         run_now = true;
                     }
-                    ui.label(RichText::new(q.description).small().color(Color32::GRAY));
+                    ui.label(RichText::new(q.description).small().color(theme::TEXT_MUTED));
                     ui.add_space(4.0);
                 }
 
@@ -2131,7 +2184,7 @@ impl HanapApp {
                 ui.label(
                     RichText::new("  (Read-Only Safe Mode — cannot modify or delete your index)")
                         .small()
-                        .color(Color32::from_rgb(130, 225, 160)),
+                        .color(theme::SUCCESS),
                 );
             });
 
@@ -2156,7 +2209,7 @@ impl HanapApp {
                             res.elapsed_ms
                         ))
                         .small()
-                        .color(Color32::LIGHT_GRAY),
+                        .color(theme::TEXT_SECONDARY),
                     );
                 }
             });
@@ -2164,7 +2217,7 @@ impl HanapApp {
             ui.separator();
 
             if let Some(ref err) = self.sql_error {
-                ui.colored_label(Color32::from_rgb(255, 120, 120), err);
+                ui.colored_label(theme::DANGER, err);
                 return;
             }
 
@@ -2178,8 +2231,8 @@ impl HanapApp {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             egui::Grid::new("sql_output_grid")
-                                .striped(true)
-                                .spacing([16.0, 4.0])
+                                .striped(false)
+                                .spacing([16.0, 6.0])
                                 .show(ui, |ui| {
                                     for col in &res.columns {
                                         ui.label(RichText::new(col).strong());
@@ -2221,7 +2274,7 @@ impl HanapApp {
                             "Mark archive drives (like B:\\) as Archive so Hanap keeps them searchable without constantly rescanning or spinning them up.",
                         )
                         .small()
-                        .color(Color32::LIGHT_GRAY),
+                        .color(theme::TEXT_SECONDARY),
                     );
                     ui.add_space(6.0);
 
@@ -2250,8 +2303,8 @@ impl HanapApp {
                     let mut changed = false;
 
                     egui::Grid::new("drives_grid")
-                        .striped(true)
-                        .spacing([14.0, 6.0])
+                        .striped(false)
+                        .spacing([16.0, 6.0])
                         .show(ui, |ui| {
                             ui.label(RichText::new("Path").strong());
                             ui.label(RichText::new("Label").strong());
@@ -2363,19 +2416,45 @@ impl HanapApp {
 
                     ui.add_space(16.0);
                     ui.separator();
+                    ui.heading("Appearance — Text Size");
+                    ui.label(
+                        RichText::new(
+                            "Adjust the base font size across file lists, menus, and panels.",
+                        )
+                        .small()
+                        .color(theme::TEXT_SECONDARY),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        for (label, size) in [
+                            ("Compact (13.5)", 13.5_f32),
+                            ("Standard (15.0)", 15.0_f32),
+                            ("Large (16.5)", 16.5_f32),
+                        ] {
+                            let selected = (self.config.ui_font_size - size).abs() < 0.25;
+                            if ui.selectable_label(selected, label).clicked() {
+                                self.config.ui_font_size = size;
+                                theme::apply_theme(ctx, size);
+                                let _ = self.config.save();
+                            }
+                        }
+                    });
+
+                    ui.add_space(16.0);
+                    ui.separator();
                     ui.heading("Windows 10 Explorer Integration ('Open in Hanap')");
                     ui.label(
                         RichText::new(
                             "Adds 'Open in Hanap' when you right-click any folder, drive, or folder background in Windows Explorer (no admin rights needed).",
                         )
                         .small()
-                        .color(Color32::LIGHT_GRAY),
+                        .color(theme::TEXT_SECONDARY),
                     );
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         if self.context_menu_installed {
                             ui.colored_label(
-                                Color32::from_rgb(120, 225, 145),
+                                theme::SUCCESS,
                                 "✔ 'Open in Hanap' is installed in Windows right-click menu",
                             );
                             if ui.button("Remove from Right-Click Menu").clicked() {
@@ -2436,9 +2515,9 @@ impl HanapApp {
                         };
                         ui.colored_label(
                             if ff_ok {
-                                Color32::from_rgb(120, 225, 145)
+                                theme::SUCCESS
                             } else {
-                                Color32::from_rgb(255, 195, 100)
+                                theme::WARNING
                             },
                             ff_text,
                         );
@@ -2464,22 +2543,29 @@ impl HanapApp {
     }
 }
 
-fn column_resizer(ui: &mut egui::Ui, width: &mut f32, min_w: f32, max_w: f32) -> (bool, bool) {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(8.0, 24.0), egui::Sense::click_and_drag());
+fn column_resizer(
+    ui: &mut egui::Ui,
+    width: &mut f32,
+    height: f32,
+    min_w: f32,
+    max_w: f32,
+) -> (bool, bool) {
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(8.0, height), egui::Sense::click_and_drag());
     let resp = resp.on_hover_text("Drag to resize column • Double-click to auto-fit");
     let hovered = resp.hovered() || resp.dragged();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }
     let color = if hovered {
-        Color32::from_rgb(125, 200, 255)
+        theme::ACCENT
     } else {
-        Color32::from_rgb(95, 102, 115)
+        theme::BORDER_SUBTLE
     };
     ui.painter().line_segment(
         [
-            egui::pos2(rect.center().x, rect.top() + 3.0),
-            egui::pos2(rect.center().x, rect.bottom() - 3.0),
+            egui::pos2(rect.center().x, rect.top() + 5.0),
+            egui::pos2(rect.center().x, rect.bottom() - 5.0),
         ],
         egui::Stroke::new(if hovered { 2.0_f32 } else { 1.0_f32 }, color),
     );
@@ -2499,7 +2585,7 @@ fn autofit_column_width(ui: &egui::Ui, col_id: ColumnId, results: &[FileRecord])
         )
         .size()
         .x
-        + 28.0;
+        + 32.0;
     for rec in results.iter().take(400) {
         let text = if col_id == ColumnId::Name {
             format!("{} {}", category_icon(&rec.category), &rec.name)
@@ -2515,7 +2601,7 @@ fn autofit_column_width(ui: &egui::Ui, col_id: ColumnId, results: &[FileRecord])
             )
             .size()
             .x
-            + 20.0;
+            + 24.0;
         if w > max_w {
             max_w = w;
         }
@@ -2534,15 +2620,15 @@ fn paint_aligned_cell(
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         if let Some(fill) = base_fill {
-            ui.painter().rect_filled(rect, 2.0, fill);
+            ui.painter().rect_filled(rect, 4.0, fill);
         } else if resp.hovered() {
             if let Some(fill) = hover_fill {
-                ui.painter().rect_filled(rect, 2.0, fill);
+                ui.painter().rect_filled(rect, 4.0, fill);
             }
         }
         let text_rect = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 6.0, rect.top()),
-            egui::pos2((rect.right() - 4.0).max(rect.left() + 6.0), rect.bottom()),
+            egui::pos2(rect.left() + 8.0, rect.top()),
+            egui::pos2((rect.right() - 6.0).max(rect.left() + 8.0), rect.bottom()),
         );
         let widget_text: egui::WidgetText = text.into();
         let galley = widget_text.into_galley(
@@ -2559,13 +2645,25 @@ fn paint_aligned_cell(
     resp
 }
 
-fn details_header_cell(ui: &mut egui::Ui, width: f32, height: f32, title: &str) -> egui::Response {
+fn details_header_cell(
+    ui: &mut egui::Ui,
+    width: f32,
+    height: f32,
+    title: &str,
+    is_sorted: bool,
+    font_size: f32,
+) -> egui::Response {
+    let color = if is_sorted {
+        theme::ACCENT_SOFT
+    } else {
+        theme::TEXT_SECONDARY
+    };
     paint_aligned_cell(
         ui,
         Vec2::new(width, height),
-        RichText::new(title).strong(),
+        theme::semibold(title, font_size).color(color),
         None,
-        Some(Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        Some(theme::BG_ELEVATED),
     )
 }
 
@@ -2574,9 +2672,9 @@ fn render_details_row(
     ui: &mut egui::Ui,
     rec: &FileRecord,
     is_selected: bool,
-    is_odd_row: bool,
     indent_offset: f32,
     row_height: f32,
+    font_size: f32,
     visible_cols: &[ColumnSpec],
     actions: &mut Vec<ItemAction>,
 ) {
@@ -2598,25 +2696,32 @@ fn render_details_row(
     let resp = resp.on_hover_text(&rec.path);
 
     if ui.is_rect_visible(row_rect) {
+        let highlight_rect = row_rect.shrink2(Vec2::new(2.0, 1.0));
         if is_selected {
             ui.painter()
-                .rect_filled(row_rect, 2.0, Color32::from_rgb(38, 79, 120));
-        } else if resp.hovered() {
-            ui.painter().rect_filled(
-                row_rect,
-                2.0,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+                .rect_filled(highlight_rect, 4.0, theme::BG_SELECTED);
+            ui.painter().rect_stroke(
+                highlight_rect,
+                4.0,
+                egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(75, 139, 244, 140)),
             );
-        } else if is_odd_row {
-            ui.painter().rect_filled(
-                row_rect,
-                0.0,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 5),
+            let accent_bar = egui::Rect::from_min_max(
+                egui::pos2(highlight_rect.left() + 1.0, highlight_rect.top() + 4.0),
+                egui::pos2(highlight_rect.left() + 4.0, highlight_rect.bottom() - 4.0),
+            );
+            ui.painter().rect_filled(accent_bar, 2.0, theme::ACCENT);
+        } else if resp.hovered() {
+            ui.painter()
+                .rect_filled(highlight_rect, 4.0, theme::BG_HOVER);
+        } else {
+            ui.painter().hline(
+                row_rect.x_range(),
+                row_rect.bottom(),
+                egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
             );
         }
 
         let clip = ui.clip_rect();
-        let text_color = ui.visuals().text_color();
         let mut x = row_rect.left();
 
         for (i, col) in visible_cols.iter().enumerate() {
@@ -2626,8 +2731,8 @@ fn render_details_row(
                 col.width
             };
             let text_rect = egui::Rect::from_min_max(
-                egui::pos2(x + 6.0, row_rect.top()),
-                egui::pos2((x + col_w - 4.0).max(x + 6.0), row_rect.bottom()),
+                egui::pos2(x + 8.0, row_rect.top()),
+                egui::pos2((x + col_w - 6.0).max(x + 8.0), row_rect.bottom()),
             );
             let text = if col.id == ColumnId::Name {
                 format!("{} {}", category_icon(&rec.category), &rec.name)
@@ -2635,16 +2740,28 @@ fn render_details_row(
                 let max_chars = ((col_w / 5.0) as usize).max(16);
                 format_column_cell(rec, col.id, max_chars)
             };
-            let galley = egui::WidgetText::from(text).into_galley(
-                ui,
-                Some(egui::TextWrapMode::Truncate),
-                text_rect.width().max(1.0),
-                egui::TextStyle::Body,
-            );
+            let cell_color = if col.id == ColumnId::Name {
+                if is_selected {
+                    Color32::WHITE
+                } else {
+                    theme::TEXT_PRIMARY
+                }
+            } else if is_selected {
+                theme::TEXT_PRIMARY
+            } else {
+                theme::TEXT_SECONDARY
+            };
+            let galley = egui::WidgetText::from(RichText::new(text).size(font_size).color(cell_color))
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Truncate),
+                    text_rect.width().max(1.0),
+                    egui::TextStyle::Body,
+                );
             let pos = egui::pos2(text_rect.left(), row_rect.center().y - galley.size().y * 0.5);
             ui.painter()
                 .with_clip_rect(text_rect.intersect(clip))
-                .galley(pos, galley, text_color);
+                .galley(pos, galley, cell_color);
 
             x += col_w + 8.0;
         }
@@ -2746,7 +2863,7 @@ fn attach_item_context_menu(
         }
         ui.separator();
         if ui
-            .button(RichText::new("🗑 Move to Recycle Bin").color(Color32::from_rgb(255, 130, 130)))
+            .button(RichText::new("🗑 Move to Recycle Bin").color(theme::DANGER))
             .clicked()
         {
             actions.push(ItemAction::Trash(rec.path.clone()));
