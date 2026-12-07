@@ -1,0 +1,169 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::models::{DriveConfig, FlourishMode, ViewMode};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppConfig {
+    /// Where Hanap stores its SQLite database and thumbnail cache.
+    /// Defaults to E:\dev\hanap_data on Windows (never C:\).
+    pub data_dir: String,
+    /// Optional folder containing ffmpeg.exe and ffprobe.exe.
+    /// Leave empty to auto-detect from PATH.
+    pub ffmpeg_dir: String,
+    /// Configured drives / root folders to index.
+    pub drives: Vec<DriveConfig>,
+    /// Default view mode in the Search tab.
+    pub view_mode: ViewMode,
+    /// Ambient seasonal flourish effect.
+    pub flourish_mode: FlourishMode,
+    /// Minimum file size in KB for duplicate scanning (default 100 KB).
+    pub duplicate_min_kb: u64,
+    /// Skip system / noisy folders when scanning.
+    pub ignored_folder_names: Vec<String>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        let default_data_dir = default_data_directory();
+        let default_drives = default_drive_list();
+
+        Self {
+            data_dir: default_data_dir,
+            ffmpeg_dir: String::new(),
+            drives: default_drives,
+            view_mode: ViewMode::ListWithPreview,
+            flourish_mode: FlourishMode::Auto,
+            duplicate_min_kb: 100,
+            ignored_folder_names: vec![
+                "$Recycle.Bin".to_string(),
+                "System Volume Information".to_string(),
+                "Windows".to_string(),
+                "ProgramData".to_string(),
+                "node_modules".to_string(),
+                ".git".to_string(),
+                "target".to_string(),
+                "__pycache__".to_string(),
+            ],
+        }
+    }
+}
+
+fn default_data_directory() -> String {
+    if cfg!(windows) {
+        // Keep all caches and database files off C:\ by default.
+        if Path::new(r"E:\").exists() {
+            r"E:\dev\hanap_data".to_string()
+        } else if Path::new(r"A:\").exists() {
+            r"A:\dev\hanap_data".to_string()
+        } else {
+            // Fall back to executable directory rather than C:\Users\...\AppData
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("hanap_data")))
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| r"E:\dev\hanap_data".to_string())
+        }
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join("hanap_data")
+            .to_string_lossy()
+            .to_string()
+    }
+}
+
+fn default_drive_list() -> Vec<DriveConfig> {
+    if cfg!(windows) {
+        let mut drives = Vec::new();
+        let presets = [
+            (r"A:\", "A: Drive", false, true),
+            (r"E:\", "E: Drive", false, true),
+            (r"B:\", "B: Archive", true, false),
+            (r"C:\", "C: System", false, false),
+        ];
+        for (root, label, is_archive, watch) in presets {
+            if Path::new(root).exists() {
+                drives.push(DriveConfig {
+                    root_path: root.to_string(),
+                    label: label.to_string(),
+                    is_archive,
+                    watch_enabled: watch,
+                });
+            }
+        }
+        if drives.is_empty() {
+            drives.push(DriveConfig {
+                root_path: r"E:\".to_string(),
+                label: "E: Drive".to_string(),
+                is_archive: false,
+                watch_enabled: true,
+            });
+        }
+        drives
+    } else {
+        vec![DriveConfig {
+            root_path: std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .to_string_lossy()
+                .to_string(),
+            label: "Workspace".to_string(),
+            is_archive: false,
+            watch_enabled: true,
+        }]
+    }
+}
+
+impl AppConfig {
+    pub fn config_file_path() -> PathBuf {
+        // Store hanap_config.json next to the executable (or in E:\dev\hanap_data)
+        // so nothing is written into C:\Users\...\AppData.
+        if cfg!(windows) {
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(dir) = exe.parent() {
+                    return dir.join("hanap_config.json");
+                }
+            }
+        }
+        PathBuf::from("hanap_config.json")
+    }
+
+    pub fn load() -> Self {
+        let path = Self::config_file_path();
+        if let Ok(raw) = fs::read_to_string(&path) {
+            if let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw) {
+                return cfg;
+            }
+        }
+        let cfg = Self::default();
+        let _ = cfg.save();
+        cfg
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = Self::config_file_path();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = fs::create_dir_all(parent);
+            }
+        }
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        fs::write(&path, json).map_err(|e| e.to_string())
+    }
+
+    pub fn db_path(&self) -> PathBuf {
+        PathBuf::from(&self.data_dir).join("hanap.db")
+    }
+
+    pub fn thumbs_dir(&self) -> PathBuf {
+        PathBuf::from(&self.data_dir).join("thumbs")
+    }
+
+    pub fn ensure_data_dirs(&self) -> Result<(), String> {
+        fs::create_dir_all(&self.data_dir).map_err(|e| e.to_string())?;
+        fs::create_dir_all(self.thumbs_dir()).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
