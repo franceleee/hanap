@@ -2536,6 +2536,14 @@ impl HanapApp {
         let mut open_in_win_explorer: Option<String> = None;
         let mut open_props: Option<String> = None;
 
+        if !ui.ctx().wants_keyboard_input()
+            && ui.input(|i| !i.modifiers.alt && i.key_pressed(egui::Key::Enter))
+        {
+            if let Some(ref sel) = self.selected_drive_root {
+                open_folder = Some(sel.clone());
+            }
+        }
+
         let known = self.known_folders.clone();
         let sys_drives = self.system_drives.clone();
 
@@ -2576,7 +2584,7 @@ impl HanapApp {
                                         } else {
                                             (theme::BG_SURFACE, egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
                                         };
-                                        let resp = egui::Frame::none()
+                                        let frame_resp = egui::Frame::none()
                                             .fill(fill)
                                             .rounding(6.0)
                                             .stroke(stroke)
@@ -2596,6 +2604,21 @@ impl HanapApp {
                                                 });
                                             })
                                             .response;
+                                        let resp = ui.interact(
+                                            frame_resp.rect,
+                                            ui.id().with(("this_pc_folder", &kf.path)),
+                                            egui::Sense::click(),
+                                        );
+                                        if resp.hovered() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                            if !is_sel {
+                                                ui.painter().rect_stroke(
+                                                    frame_resp.rect,
+                                                    6.0,
+                                                    egui::Stroke::new(1.0_f32, theme::ACCENT_SOFT),
+                                                );
+                                            }
+                                        }
                                         if resp.clicked() {
                                             self.selected_drive_root = Some(kf.path.clone());
                                         }
@@ -2666,7 +2689,7 @@ impl HanapApp {
                                                     .eq_ignore_ascii_case(&drv.root_path)
                                         });
 
-                                    let resp = egui::Frame::none()
+                                    let frame_resp = egui::Frame::none()
                                         .fill(fill)
                                         .rounding(6.0)
                                         .stroke(egui::Stroke::new(
@@ -2755,6 +2778,21 @@ impl HanapApp {
                                         })
                                         .response;
 
+                                    let resp = ui.interact(
+                                        frame_resp.rect,
+                                        ui.id().with(("this_pc_drive", &drv.root_path)),
+                                        egui::Sense::click(),
+                                    );
+                                    if resp.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                        if !is_sel {
+                                            ui.painter().rect_stroke(
+                                                frame_resp.rect,
+                                                6.0,
+                                                egui::Stroke::new(1.0_f32, theme::ACCENT_SOFT),
+                                            );
+                                        }
+                                    }
                                     if resp.clicked() {
                                         self.selected_drive_root = Some(drv.root_path.clone());
                                     }
@@ -2794,9 +2832,23 @@ impl HanapApp {
                             ui.horizontal_wrapped(|ui| {
                                 for cfg in &offline_configs {
                                     let norm = normalize_windows_path(&cfg.root_path);
-                                    let resp = egui::Frame::none()
-                                        .fill(Color32::from_rgb(36, 33, 30))
+                                    let is_sel = self.selected_drive_root.as_deref()
+                                        == Some(norm.as_str());
+                                    let frame_resp = egui::Frame::none()
+                                        .fill(if is_sel {
+                                            theme::BG_SELECTED
+                                        } else {
+                                            Color32::from_rgb(36, 33, 30)
+                                        })
                                         .rounding(6.0)
+                                        .stroke(egui::Stroke::new(
+                                            1.0_f32,
+                                            if is_sel {
+                                                theme::BORDER_ACTIVE
+                                            } else {
+                                                theme::BORDER_SUBTLE
+                                            },
+                                        ))
                                         .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                                         .show(ui, |ui| {
                                             ui.set_width(card_w - 20.0);
@@ -2811,12 +2863,30 @@ impl HanapApp {
                                             );
                                         })
                                         .response;
+                                    let resp = ui.interact(
+                                        frame_resp.rect,
+                                        ui.id().with(("this_pc_offline", &norm)),
+                                        egui::Sense::click(),
+                                    );
+                                    if resp.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
                                     if resp.double_clicked() {
                                         open_folder = Some(norm.clone());
                                     }
                                     if resp.clicked() {
-                                        self.selected_drive_root = Some(norm);
+                                        self.selected_drive_root = Some(norm.clone());
                                     }
+                                    resp.context_menu(|ui| {
+                                        if ui.button("▶ Open").clicked() {
+                                            open_folder = Some(norm.clone());
+                                            ui.close_menu();
+                                        }
+                                        if ui.button("➕ Open in New Tab").clicked() {
+                                            open_new_tab = Some(norm.clone());
+                                            ui.close_menu();
+                                        }
+                                    });
                                 }
                             });
                         }
