@@ -186,9 +186,9 @@ Search words can be mixed with filters: ext:mp4, kind:video, kind:image, size:>1
 
 Finds files that are exactly the same, byte for byte. Nothing is deleted unless you choose it.
 
-The scan checks size first, then the start and end of each file, then a full BLAKE3 hash. You pick which copies go to the Recycle Bin.
+The scan checks size first, then the start and end of each file, then a full BLAKE3 hash. While it runs, the Scan button turns into Pause (press again to Resume), with Stop next to it; Stop keeps the matches confirmed so far and the next scan continues from there. Each copy has Show in Hanap (opens its folder in Seeker with the file selected) and Show in Explorer (the same in Windows Explorer). You pick which copies go to the Recycle Bin. The video preview scan in the bottom bar also has Pause, Resume and Stop.
 
-*Also searched as: duplicate files, same files, free space*
+*Also searched as: duplicate files, same files, free space, pause scan, show in explorer, show in hanap*
 
 ### SQL Playground
 

@@ -486,6 +486,13 @@ pub enum BgEvent {
         processed: usize,
         remaining: usize,
     },
+    /// Sent once when a preview batch worker exits (finished, stopped, or failed).
+    VideoBatchEnded {
+        run_id: u64,
+        processed: usize,
+        remaining: usize,
+        stopped: bool,
+    },
     DuplicateProgress {
         stage: String,
         done: usize,
@@ -493,7 +500,11 @@ pub enum BgEvent {
     },
     DuplicateFinished {
         groups: Vec<DuplicateGroup>,
+        /// true when the user pressed Stop; groups hold the matches confirmed so far.
+        stopped: bool,
     },
+    /// The scan could not start or run (e.g. database could not open). Existing groups are kept.
+    DuplicateFailed(String),
     WatcherChanged,
     StatusMessage(String),
     FileOpProgress(String),

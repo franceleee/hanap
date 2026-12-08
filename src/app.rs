@@ -319,6 +319,9 @@ pub struct HanapApp {
     selected_dup_group: Option<usize>,
     dup_scanning: bool,
     dup_progress_text: String,
+    dup_progress_frac: f32,
+    dup_pause: Arc<AtomicBool>,
+    dup_cancel: Arc<AtomicBool>,
 
     // SQL Playground state
     sql_input: String,
@@ -344,6 +347,8 @@ pub struct HanapApp {
     active_folder_watcher: Option<(String, RecommendedWatcher)>,
     video_batch_running: bool,
     video_batch_cancel: Arc<AtomicBool>,
+    video_batch_pause: Arc<AtomicBool>,
+    video_batch_run_id: u64,
     status_line: String,
 
     // Seasonal flourish
@@ -452,6 +457,9 @@ impl HanapApp {
             selected_dup_group: None,
             dup_scanning: false,
             dup_progress_text: String::new(),
+            dup_progress_frac: 0.0,
+            dup_pause: Arc::new(AtomicBool::new(false)),
+            dup_cancel: Arc::new(AtomicBool::new(false)),
             sql_input: STARTER_QUERIES[0].sql.to_string(),
             sql_result: None,
             sql_error: None,
@@ -471,6 +479,8 @@ impl HanapApp {
             active_folder_watcher: None,
             video_batch_running: false,
             video_batch_cancel: Arc::new(AtomicBool::new(false)),
+            video_batch_pause: Arc::new(AtomicBool::new(false)),
+            video_batch_run_id: 0,
             status_line,
             flourish: SeasonalFlourish::new(),
             show_choose_details: false,
@@ -814,7 +824,9 @@ impl HanapApp {
                     processed,
                     remaining,
                 } => {
-                    if remaining == 0 {
+                    if !self.video_batch_running {
+                        // Late tick from a stopped worker: keep the "stopped" message.
+                    } else if remaining == 0 {
                         self.video_batch_running = false;
                         self.status_line = format!(
                             "Video preview scan complete ({} videos processed).",
@@ -829,18 +841,71 @@ impl HanapApp {
                     need_refresh = true;
                     need_stats = true;
                 }
+                BgEvent::VideoBatchEnded {
+                    run_id,
+                    processed,
+                    remaining,
+                    stopped,
+                } => {
+                    // Only the current run may change the button state.
+                    if run_id == self.video_batch_run_id {
+                        let was_running = self.video_batch_running;
+                        self.video_batch_running = false;
+                        self.video_batch_pause.store(false, AtomicOrdering::Relaxed);
+                        if stopped {
+                            if was_running {
+                                self.status_line = format!(
+                                    "Preview scan ended early ({} done). Previews made so far are kept.",
+                                    processed
+                                );
+                            }
+                        } else if remaining == 0 {
+                            self.status_line = format!(
+                                "Video preview scan complete ({} videos processed).",
+                                processed
+                            );
+                        } else {
+                            self.status_line = format!(
+                                "Preview scan finished ({} done). {} videos could not be read and are still pending.",
+                                processed, remaining
+                            );
+                        }
+                    }
+                    need_refresh = true;
+                    need_stats = true;
+                }
                 BgEvent::DuplicateProgress { stage, done, total } => {
                     self.dup_progress_text = format!("{} ({}/{})", stage, done, total);
+                    self.dup_progress_frac = if total > 0 {
+                        (done as f32 / total as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
                     self.status_line = self.dup_progress_text.clone();
                 }
-                BgEvent::DuplicateFinished { groups } => {
+                BgEvent::DuplicateFailed(msg) => {
                     self.dup_scanning = false;
+                    self.dup_pause.store(false, AtomicOrdering::Relaxed);
+                    self.dup_progress_text.clear();
+                    self.status_line = msg;
+                }
+                BgEvent::DuplicateFinished { groups, stopped } => {
+                    self.dup_scanning = false;
+                    self.dup_pause.store(false, AtomicOrdering::Relaxed);
                     let total_wasted: i64 = groups.iter().map(|g| g.wasted_bytes()).sum();
-                    self.status_line = format!(
-                        "Duplicate scan complete: {} groups ({} recoverable).",
-                        groups.len(),
-                        format_bytes(total_wasted)
-                    );
+                    self.status_line = if stopped {
+                        format!(
+                            "Duplicate scan stopped. Showing {} groups confirmed so far ({} recoverable). Checks already done are kept, so the next scan continues from there.",
+                            groups.len(),
+                            format_bytes(total_wasted)
+                        )
+                    } else {
+                        format!(
+                            "Duplicate scan complete: {} groups ({} recoverable).",
+                            groups.len(),
+                            format_bytes(total_wasted)
+                        )
+                    };
                     self.dup_progress_text.clear();
                     self.duplicate_groups = groups;
                     self.selected_dup_group = if self.duplicate_groups.is_empty() {
@@ -984,7 +1049,10 @@ impl HanapApp {
         if self.video_batch_running {
             return;
         }
-        self.video_batch_cancel.store(false, AtomicOrdering::Relaxed);
+        // Fresh flags per run: a worker still finishing its last video after Stop can never be revived.
+        self.video_batch_cancel = Arc::new(AtomicBool::new(false));
+        self.video_batch_pause = Arc::new(AtomicBool::new(false));
+        self.video_batch_run_id += 1;
         self.video_batch_running = true;
         self.status_line = "Reading video lengths & generating previews in background...".to_string();
         probe_pending_videos_in_background(
@@ -992,8 +1060,51 @@ impl HanapApp {
             self.config.thumbs_dir(),
             self.config.ffmpeg_dir.clone(),
             self.video_batch_cancel.clone(),
+            self.video_batch_pause.clone(),
+            self.video_batch_run_id,
             self.bg_tx.clone(),
         );
+    }
+
+    /// Shows a file inside Hanap: opens its folder in the active Seeker tab and selects it.
+    fn reveal_in_hanap(&mut self, path: &str) {
+        let norm = normalize_windows_path(path);
+        let file_name = Path::new(&norm)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| norm.clone());
+        let Some(parent) = Path::new(&norm)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .filter(|p| !p.is_empty())
+        else {
+            self.status_line = format!("Could not work out the folder for {}", norm);
+            return;
+        };
+        self.active_tab = ActiveTab::Explorer;
+        let idx = self.active_search_tab.min(self.search_tabs.len() - 1);
+        self.active_search_tab = idx;
+        self.selected_drive_root = None;
+        self.inline_rename = None;
+        self.search_tabs[idx].navigate_to(TabLocation::Folder(normalize_windows_path(&parent)), true);
+        self.search_tabs[idx].pending_restore_selection = Some(norm.clone());
+        self.refresh_active_tab();
+        self.sync_active_folder_watcher();
+        let tab = &mut self.search_tabs[idx];
+        let found = tab
+            .primary_selected
+            .as_deref()
+            .map(|p| p.eq_ignore_ascii_case(&norm))
+            .unwrap_or(false);
+        if found {
+            tab.scroll_to_selected = true;
+            self.status_line = format!("Showing {} in Seeker.", file_name);
+        } else {
+            self.status_line = format!(
+                "Opened its folder, but {} is not shown (moved, deleted, hidden, or drive offline).",
+                file_name
+            );
+        }
     }
 
     fn trash_paths(&mut self, paths: &[String]) {
@@ -1717,7 +1828,7 @@ impl eframe::App for HanapApp {
                         ActiveTab::DrivesAndSettings,
                         "⚙ Drives & Settings",
                     );
-                    ui.selectable_value(&mut self.active_tab, ActiveTab::Guide, "? Guide")
+                    ui.selectable_value(&mut self.active_tab, ActiveTab::Guide, "📖 Guide")
                         .on_hover_text("Guide (F1)");
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1837,9 +1948,31 @@ impl eframe::App for HanapApp {
                                 self.start_video_batch_probe();
                             }
                         } else if self.video_batch_running {
-                            if ui.small_button("Stop preview scan").clicked() {
+                            // Same spot as Generate: Pause / Resume, then Stop beside it.
+                            let paused = self.video_batch_pause.load(AtomicOrdering::Relaxed);
+                            let label = if paused {
+                                "▶ Resume preview scan"
+                            } else {
+                                "⏸ Pause preview scan"
+                            };
+                            if ui.small_button(label).clicked() {
+                                self.video_batch_pause.store(!paused, AtomicOrdering::Relaxed);
+                                self.status_line = if paused {
+                                    "Preview scan resumed.".to_string()
+                                } else {
+                                    "Preview scan paused. Previews made so far are kept.".to_string()
+                                };
+                            }
+                            if ui
+                                .small_button("⏹ Stop preview scan")
+                                .on_hover_text("Stop and keep the previews made so far")
+                                .clicked()
+                            {
                                 self.video_batch_cancel.store(true, AtomicOrdering::Relaxed);
+                                self.video_batch_pause.store(false, AtomicOrdering::Relaxed);
                                 self.video_batch_running = false;
+                                self.status_line =
+                                    "Preview scan stopped. Previews made so far are kept.".to_string();
                             }
                         }
                     });
@@ -6364,14 +6497,40 @@ impl HanapApp {
                 ui.add(egui::DragValue::new(&mut self.config.duplicate_min_kb).range(1..=1_048_576));
 
                 if self.dup_scanning {
-                    ui.label(RichText::new(&self.dup_progress_text).color(Color32::YELLOW));
+                    // The Scan button becomes Pause / Resume in the same spot; Stop sits beside it.
+                    let paused = self.dup_pause.load(AtomicOrdering::Relaxed);
+                    let stopping = self.dup_cancel.load(AtomicOrdering::Relaxed);
+                    let label = if paused { "▶ Resume scan" } else { "⏸ Pause scan" };
+                    if ui.add_enabled(!stopping, egui::Button::new(label)).clicked() {
+                        self.dup_pause.store(!paused, AtomicOrdering::Relaxed);
+                        self.status_line = if paused {
+                            "Duplicate scan resumed.".to_string()
+                        } else {
+                            "Duplicate scan paused.".to_string()
+                        };
+                    }
+                    if ui
+                        .add_enabled(!stopping, egui::Button::new("⏹ Stop"))
+                        .on_hover_text("Stop the scan and keep the matches confirmed so far")
+                        .clicked()
+                    {
+                        self.dup_cancel.store(true, AtomicOrdering::Relaxed);
+                        self.dup_pause.store(false, AtomicOrdering::Relaxed);
+                        self.status_line = "Stopping duplicate scan...".to_string();
+                    }
                 } else if ui.button("🔍 Scan for Exact Duplicates").clicked() {
                     let _ = self.config.save();
                     self.dup_scanning = true;
                     self.dup_progress_text = "Starting duplicate scan...".to_string();
+                    self.dup_progress_frac = 0.0;
+                    // Fresh flags per run so a finished scan's Stop can never affect the next one.
+                    self.dup_pause = Arc::new(AtomicBool::new(false));
+                    self.dup_cancel = Arc::new(AtomicBool::new(false));
                     run_duplicate_scan_in_background(
                         self.config.db_path(),
                         self.config.duplicate_min_kb,
+                        self.dup_pause.clone(),
+                        self.dup_cancel.clone(),
                         self.bg_tx.clone(),
                     );
                 }
@@ -6386,6 +6545,24 @@ impl HanapApp {
                     .strong(),
                 );
             });
+            if self.dup_scanning {
+                // Big, plain-view progress while a scan runs.
+                let paused = self.dup_pause.load(AtomicOrdering::Relaxed);
+                let stopping = self.dup_cancel.load(AtomicOrdering::Relaxed);
+                let text = if stopping {
+                    "Stopping...".to_string()
+                } else if paused {
+                    format!("Paused  •  {}", self.dup_progress_text)
+                } else {
+                    self.dup_progress_text.clone()
+                };
+                ui.add_space(4.0);
+                ui.add(
+                    egui::ProgressBar::new(self.dup_progress_frac)
+                        .text(RichText::new(text).strong().size(16.0))
+                        .animate(!paused && !stopping),
+                );
+            }
             ui.add_space(4.0);
         });
 
@@ -6469,6 +6646,8 @@ impl HanapApp {
             }
 
             let mut trash_path: Option<String> = None;
+            let mut show_in_hanap: Option<String> = None;
+            let mut reveal_error: Option<String> = None;
 
             ui.push_id("dup_copies_scroll", |ui| {
                 egui::ScrollArea::vertical()
@@ -6498,10 +6677,25 @@ impl HanapApp {
                                     );
                                     ui.horizontal(|ui| {
                                         if ui.small_button("▶ Open").clicked() {
-                                            let _ = open_file(&file.path);
+                                            if let Err(e) = open_file(&file.path) {
+                                                reveal_error = Some(e);
+                                            }
                                         }
-                                        if ui.small_button("📂 Show in Explorer").clicked() {
-                                            let _ = reveal_in_folder(&file.path);
+                                        if ui
+                                            .small_button("📁 Show in Hanap")
+                                            .on_hover_text("Open this file's folder in Seeker with the file selected")
+                                            .clicked()
+                                        {
+                                            show_in_hanap = Some(file.path.clone());
+                                        }
+                                        if ui
+                                            .small_button("📂 Show in Explorer")
+                                            .on_hover_text("Open this file's folder in Windows Explorer with the file selected")
+                                            .clicked()
+                                        {
+                                            if let Err(e) = reveal_in_folder(&file.path) {
+                                                reveal_error = Some(e);
+                                            }
                                         }
                                         if ui
                                             .small_button(
@@ -6519,8 +6713,14 @@ impl HanapApp {
                     });
             });
 
+            if let Some(e) = reveal_error {
+                self.status_line = e;
+            }
             if let Some(p) = trash_path {
                 self.trash_paths(&[p]);
+            }
+            if let Some(p) = show_in_hanap {
+                self.reveal_in_hanap(&p);
             }
         });
     }

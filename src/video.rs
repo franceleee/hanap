@@ -276,6 +276,8 @@ pub fn probe_pending_videos_in_background(
     thumbs_dir: PathBuf,
     ffmpeg_dir: String,
     cancel_flag: Arc<AtomicBool>,
+    pause_flag: Arc<AtomicBool>,
+    run_id: u64,
     tx: Sender<BgEvent>,
 ) {
     thread::spawn(move || {
@@ -283,6 +285,12 @@ pub fn probe_pending_videos_in_background(
             Ok(d) => d,
             Err(e) => {
                 let _ = tx.send(BgEvent::StatusMessage(e));
+                let _ = tx.send(BgEvent::VideoBatchEnded {
+                    run_id,
+                    processed: 0,
+                    remaining: 0,
+                    stopped: true,
+                });
                 return;
             }
         };
@@ -303,6 +311,10 @@ pub fn probe_pending_videos_in_background(
             }
 
             for (file_id, path) in pending {
+                // Pause holds between videos (each preview is one short ffmpeg run).
+                while pause_flag.load(Ordering::Relaxed) && !cancel_flag.load(Ordering::Relaxed) {
+                    thread::sleep(std::time::Duration::from_millis(150));
+                }
                 if cancel_flag.load(Ordering::Relaxed) {
                     break;
                 }
@@ -333,9 +345,11 @@ pub fn probe_pending_videos_in_background(
         }
 
         let (_, _, remaining) = db.total_counts();
-        let _ = tx.send(BgEvent::VideoBatchProgress {
+        let _ = tx.send(BgEvent::VideoBatchEnded {
+            run_id,
             processed,
             remaining: remaining.max(0) as usize,
+            stopped: cancel_flag.load(Ordering::Relaxed),
         });
     });
 }

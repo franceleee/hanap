@@ -173,15 +173,40 @@ pub fn open_file(path: &str) -> Result<(), String> {
     open::that(path).map_err(|e| format!("Could not open file: {}", e))
 }
 
+/// Opens Windows Explorer with the file selected.
+/// The path is passed raw as `/select,"C:\path"`: Rust's normal argument quoting wraps the
+/// whole `/select,...` in quotes when the path has spaces, which Explorer cannot read, so it
+/// silently fell back to Documents. A missing file opens its folder (or reports an error)
+/// instead of silently landing in Documents.
 pub fn reveal_in_folder(path: &str) -> Result<(), String> {
-    if cfg!(windows) {
-        let arg = format!("/select,{}", path);
-        Command::new("explorer")
-            .arg(arg)
-            .spawn()
-            .map_err(|e| format!("Could not open Explorer: {}", e))?;
-        Ok(())
-    } else {
+    #[cfg(windows)]
+    {
+        let win_path = path.trim().trim_matches('"').replace('/', "\\");
+        let p = Path::new(&win_path);
+        if p.exists() {
+            Command::new("explorer.exe")
+                .raw_arg(format!("/select,\"{}\"", win_path))
+                .spawn()
+                .map_err(|e| format!("Could not open Explorer: {}", e))?;
+            return Ok(());
+        }
+        if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty() && d.exists()) {
+            Command::new("explorer.exe")
+                .arg(parent)
+                .spawn()
+                .map_err(|e| format!("Could not open Explorer: {}", e))?;
+            return Err(format!(
+                "File not found, opened its folder instead: {}",
+                win_path
+            ));
+        }
+        Err(format!(
+            "Not found (drive offline, or the file was moved or deleted): {}",
+            win_path
+        ))
+    }
+    #[cfg(not(windows))]
+    {
         let parent = Path::new(path)
             .parent()
             .unwrap_or_else(|| Path::new(path));
