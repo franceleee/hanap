@@ -1,0 +1,23 @@
+# claude.md (Hanap)
+
+Notes for Claude agents working on Hanap. Shared rules for every AI are in Workflow.md.
+
+## Rules
+- Work only in your own clone. Never edit Franz's local checkout.
+- Push only to the branch Franz names (1.0.0 for this release). Never force-push.
+- Start every commit message with [Claude].
+- Read GUIDE.md / src/guide_text.rs before changing behaviour, and update the guide text when behaviour changes (cargo test regenerates GUIDE.md).
+
+## Design rules (1.0.0)
+- Sharp corners everywhere (theme.rs uses Rounding::ZERO; do not add rounded rects).
+- No word buttons in browsing UI: use ui_icons::button with a hover tooltip naming the action and shortcut.
+- Disabled buttons dim but never move or disappear.
+- Every TextEdit gets ui_icons::text_menu for right-click Cut/Copy/Paste/Select all/Clear.
+- Icons: art.rs (brushed metal art in assets/icons, cut from Franz's icon sheet) and painted file pages that fill the thumbnail box.
+- Animations live in anim.rs, each behind config.anim switches; they must only repaint while moving.
+
+## Map
+- app.rs: all UI. header_location() feeds header + window title.
+- ui_icons.rs: symbol buttons, crumb arrows, icon menus, text_menu.
+- art.rs, anim.rs, guide.rs, guide_text.rs: see above.
+- util.rs: registry integration (default file manager, Win+E key, right-click menu).

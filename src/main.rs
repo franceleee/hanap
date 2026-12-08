@@ -1,14 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod anim;
 mod app;
+mod art;
 mod config;
 mod db;
 mod duplicates;
 mod flourish;
+mod guide;
+mod guide_text;
 mod models;
 mod scanner;
 mod theme;
 mod thumbs;
+mod ui_icons;
 mod util;
 mod video;
 mod win_fs;
@@ -33,7 +38,7 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Hanap — Fast File & Video Search")
+            .with_title("Hanap")
             .with_inner_size([1380.0, 860.0])
             .with_min_inner_size([960.0, 600.0]),
         ..Default::default()

@@ -193,6 +193,15 @@ pub fn move_to_recycle_bin(path: &str) -> Result<(), String> {
     trash::delete(path).map_err(|e| format!("Could not move to Recycle Bin: {}", e))
 }
 
+/// Like run_reg, but a failed reg.exe call is an error (no silent "done").
+fn reg_must(args: &[&str]) -> Result<(), String> {
+    if run_reg(args)? {
+        Ok(())
+    } else {
+        Err(format!("Windows registry change failed: reg {}", args.join(" ")))
+    }
+}
+
 fn run_reg(args: &[&str]) -> Result<bool, String> {
     let mut cmd = Command::new("reg");
     cmd.args(args);
@@ -228,9 +237,9 @@ pub fn install_windows_context_menu() -> Result<String, String> {
     for (key, arg_placeholder) in targets {
         let cmd_key = format!(r"{}\command", key);
         let cmd_val = format!("\"{}\" \"{}\"", exe, arg_placeholder);
-        run_reg(&["add", key, "/ve", "/d", "Open in Hanap", "/f"])?;
-        run_reg(&["add", key, "/v", "Icon", "/d", &icon_val, "/f"])?;
-        run_reg(&["add", &cmd_key, "/ve", "/d", &cmd_val, "/f"])?;
+        reg_must(&["add", key, "/ve", "/d", "Open in Hanap", "/f"])?;
+        reg_must(&["add", key, "/v", "Icon", "/d", &icon_val, "/f"])?;
+        reg_must(&["add", &cmd_key, "/ve", "/d", &cmd_val, "/f"])?;
     }
 
     Ok("Added 'Open in Hanap' to Windows Explorer right-click menus!".to_string())
@@ -274,6 +283,48 @@ pub fn open_recycle_bin() -> Result<(), String> {
     }
 }
 
+/// Per-user key Windows uses for Win+E ("This PC" / Quick access window).
+const WIN_E_CLSID_KEY: &str = r"HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
+
+/// Deletes a registry key only when it has no values and no subkeys.
+fn delete_key_if_empty(key: &str) {
+    let mut q = Command::new("reg");
+    q.args(["query", key, "/s"]);
+    #[cfg(windows)]
+    {
+        q.creation_flags(CREATE_NO_WINDOW);
+    }
+    let Ok(out) = q.output() else { return };
+    if !out.status.success() {
+        return;
+    }
+    let body = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = body.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    // An empty key lists only its own name.
+    if lines.len() <= 1 {
+        let _ = run_reg(&["delete", key, "/f"]);
+    }
+}
+
+fn win_e_points_to_hanap() -> bool {
+    let mut cmd = Command::new("reg");
+    cmd.args(["query", &format!(r"{}\shell\opennewwindow\command", WIN_E_CLSID_KEY), "/ve"]);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    match cmd.output() {
+        Ok(out) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            let exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            (!exe.is_empty() && text.contains(&exe)) || text.contains("hanap")
+        }
+        _ => false,
+    }
+}
+
 /// Sets Hanap as the per-user default handler for folders and drives (no admin required).
 /// Special CLSIDs (`::{...}` / `shell:`) are passed back to explorer.exe in `main.rs`.
 pub fn install_default_file_manager() -> Result<String, String> {
@@ -291,13 +342,18 @@ pub fn install_default_file_manager() -> Result<String, String> {
         let open_key = format!(r"{}\open", shell_key);
         let cmd_key = format!(r"{}\command", open_key);
 
-        run_reg(&["add", &shell_key, "/ve", "/d", "open", "/f"])?;
-        run_reg(&["add", &open_key, "/ve", "/d", "Open in Hanap", "/f"])?;
-        run_reg(&["add", &cmd_key, "/ve", "/d", &cmd_val, "/f"])?;
-        run_reg(&["add", &cmd_key, "/v", "DelegateExecute", "/d", "", "/f"])?;
+        reg_must(&["add", &shell_key, "/ve", "/d", "open", "/f"])?;
+        reg_must(&["add", &open_key, "/ve", "/d", "Open in Hanap", "/f"])?;
+        reg_must(&["add", &cmd_key, "/ve", "/d", &cmd_val, "/f"])?;
+        reg_must(&["add", &cmd_key, "/v", "DelegateExecute", "/d", "", "/f"])?;
     }
 
-    Ok("Hanap is now set as your default handler for folders and drives.".to_string())
+    // Win+E (and the taskbar's This PC / Quick access launch) goes through this per-user key.
+    let wine_cmd = format!(r"{}\shell\opennewwindow\command", WIN_E_CLSID_KEY);
+    reg_must(&["add", &wine_cmd, "/ve", "/d", &format!("\"{}\"", exe), "/f"])?;
+    reg_must(&["add", &wine_cmd, "/v", "DelegateExecute", "/d", "", "/f"])?;
+
+    Ok("Hanap is now set as your default handler for folders, drives and Win+E.".to_string())
 }
 
 pub fn restore_windows_explorer_default() -> Result<String, String> {
@@ -310,7 +366,17 @@ pub fn restore_windows_explorer_default() -> Result<String, String> {
         let _ = run_reg(&["delete", &shell_key, "/ve", "/f"]);
         let _ = run_reg(&["delete", &open_key, "/f"]);
     }
-    Ok("Restored Windows Explorer as default handler for folders and drives.".to_string())
+    // Only remove the Win+E key when it points at Hanap (never touch another tool's setting).
+    let mut note = String::new();
+    if win_e_points_to_hanap() {
+        let _ = run_reg(&["delete", &format!(r"{}\shell\opennewwindow", WIN_E_CLSID_KEY), "/f"]);
+        // Remove the now-empty parent keys too, but only if nothing else lives in them.
+        delete_key_if_empty(&format!(r"{}\shell", WIN_E_CLSID_KEY));
+        delete_key_if_empty(WIN_E_CLSID_KEY);
+    } else if run_reg(&["query", &format!(r"{}\shell\opennewwindow\command", WIN_E_CLSID_KEY), "/ve"]).unwrap_or(false) {
+        note = " Win+E points to another program, so it was left as is.".to_string();
+    }
+    Ok(format!("Restored Windows Explorer as default handler for folders and drives.{}", note))
 }
 
 pub fn is_default_file_manager_installed() -> bool {

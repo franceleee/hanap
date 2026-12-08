@@ -186,13 +186,13 @@ pub fn apply_theme(ctx: &Context, base_font_size: f32) {
     visuals.extreme_bg_color = BG_BASE;
     visuals.faint_bg_color = BG_SURFACE;
     visuals.code_bg_color = BG_SURFACE;
-    visuals.window_rounding = Rounding::same(8.0);
-    visuals.menu_rounding = Rounding::same(6.0);
+    visuals.window_rounding = Rounding::ZERO;
+    visuals.menu_rounding = Rounding::ZERO;
     visuals.window_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
     visuals.selection.bg_fill = BG_SELECTED;
     visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
 
-    let rounding = Rounding::same(6.0);
+    let rounding = Rounding::ZERO;
 
     visuals.widgets.noninteractive.bg_fill = BG_PANEL;
     visuals.widgets.noninteractive.weak_bg_fill = BG_PANEL;

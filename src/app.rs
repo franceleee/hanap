@@ -51,6 +51,7 @@ enum ActiveTab {
     Duplicates,
     SqlPlayground,
     DrivesAndSettings,
+    Guide,
 }
 
 #[derive(Debug, Clone)]
@@ -1584,6 +1585,9 @@ impl eframe::App for HanapApp {
                 self.active_tab = ActiveTab::Explorer;
                 self.focus_search_once = true;
             }
+            if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+                self.active_tab = ActiveTab::Guide;
+            }
             if ctx.input(|i| {
                 (i.modifiers.command && i.key_pressed(egui::Key::L))
                     || (i.modifiers.alt && i.key_pressed(egui::Key::D))
@@ -1663,6 +1667,18 @@ impl eframe::App for HanapApp {
             }
         }
 
+        // Window title follows the folder being browsed.
+        {
+            let (n, p) = self.header_location();
+            let title = if p.is_empty() { format!("{} - Hanap", n) } else { format!("{} - Hanap", p) };
+            let id = egui::Id::new("hanap_last_title");
+            let last: Option<String> = ctx.data(|d| d.get_temp(id));
+            if last.as_deref() != Some(title.as_str()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+                ctx.data_mut(|d| d.insert_temp(id, title));
+            }
+        }
+
         // Top Navigation Bar
         egui::TopBottomPanel::top("top_nav")
             .frame(
@@ -1673,10 +1689,19 @@ impl eframe::App for HanapApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(theme::semibold("HANAP", 18.0).color(theme::ACCENT));
+                    let (hdr_name, hdr_path) = self.header_location();
+                    ui.label(theme::semibold(hdr_name.clone(), 18.0).color(theme::ACCENT))
+                        .on_hover_text(if hdr_path.is_empty() { hdr_name.as_str() } else { hdr_path.as_str() });
+                    if !hdr_path.is_empty() {
+                        ui.label(
+                            RichText::new(truncate_str(&hdr_path, 60))
+                                .small()
+                                .color(theme::TEXT_MUTED),
+                        );
+                    }
                     ui.separator();
 
-                    ui.selectable_value(&mut self.active_tab, ActiveTab::Explorer, "📁 Explorer");
+                    ui.selectable_value(&mut self.active_tab, ActiveTab::Explorer, "📁 Seeker");
                     ui.selectable_value(
                         &mut self.active_tab,
                         ActiveTab::Duplicates,
@@ -1692,6 +1717,8 @@ impl eframe::App for HanapApp {
                         ActiveTab::DrivesAndSettings,
                         "⚙ Drives & Settings",
                     );
+                    ui.selectable_value(&mut self.active_tab, ActiveTab::Guide, "? Guide")
+                        .on_hover_text("Guide (F1)");
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let prev_flourish = self.config.flourish_mode;
@@ -1825,6 +1852,9 @@ impl eframe::App for HanapApp {
             ActiveTab::Duplicates => self.ui_duplicates_tab(ctx),
             ActiveTab::SqlPlayground => self.ui_sql_tab(ctx),
             ActiveTab::DrivesAndSettings => self.ui_settings_tab(ctx),
+            ActiveTab::Guide => {
+                egui::CentralPanel::default().show(ctx, |ui| crate::guide::show(ui));
+            }
         }
 
         // External file drop from Windows into active folder
@@ -1855,10 +1885,10 @@ impl eframe::App for HanapApp {
                             pos + Vec2::new(14.0, 14.0),
                             Vec2::new(280.0, 28.0),
                         );
-                        painter.rect_filled(rect, 5.0, theme::BG_SELECTED);
+                        painter.rect_filled(rect, 0.0, theme::BG_SELECTED);
                         painter.rect_stroke(
                             rect,
-                            5.0,
+                            0.0,
                             egui::Stroke::new(1.0_f32, theme::ACCENT),
                         );
                         painter.text(
@@ -1906,10 +1936,10 @@ impl eframe::App for HanapApp {
                         pos + Vec2::new(14.0, 14.0),
                         Vec2::new((label.len() as f32 * 7.5 + 24.0).max(140.0), 26.0),
                     );
-                    painter.rect_filled(rect, 5.0, theme::BG_SELECTED);
+                    painter.rect_filled(rect, 0.0, theme::BG_SELECTED);
                     painter.rect_stroke(
                         rect,
-                        5.0,
+                        0.0,
                         egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE),
                     );
                     painter.text(
@@ -1964,25 +1994,15 @@ impl HanapApp {
         }
 
         // Left Navigation Pane (Quick Access + This PC Drive/Folder Tree)
-        if self.config.show_nav_pane {
+        // The left panel also carries the Preview, so it stays when either is on.
+        if self.config.show_nav_pane || self.config.show_preview_pane {
             egui::SidePanel::left("explorer_nav_pane")
                 .resizable(true)
-                .default_width(220.0)
-                .min_width(170.0)
-                .max_width(380.0)
+                .default_width(300.0)
+                .min_width(200.0)
+                .max_width(520.0)
                 .show(ctx, |ui| {
                     self.ui_nav_pane(ui);
-                });
-        }
-
-        // Right Preview Side Panel (toggleable via Alt+P or toolbar)
-        if self.config.show_preview_pane {
-            egui::SidePanel::right("preview_panel")
-                .resizable(true)
-                .default_width(340.0)
-                .min_width(240.0)
-                .show(ctx, |ui| {
-                    self.ui_preview_pane(ctx, ui);
                 });
         }
 
@@ -2146,11 +2166,19 @@ impl HanapApp {
 
         let ctrl_a = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A));
         if ctrl_a {
-            let tab = &mut self.search_tabs[self.active_search_tab];
-            tab.selected_paths = tab.results.iter().map(|r| r.path.clone()).collect();
-            if tab.primary_selected.is_none() {
-                tab.primary_selected = tab.results.first().map(|r| r.path.clone());
-            }
+            self.select_all_active();
+            return;
+        }
+        let ctrl_i = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::I));
+        if ctrl_i {
+            self.invert_selection_active();
+            return;
+        }
+        if !text_editing
+            && !self.search_tabs[self.active_search_tab].selected_paths.is_empty()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.select_none_active();
             return;
         }
 
@@ -2347,7 +2375,66 @@ impl HanapApp {
         }
     }
 
+    fn select_all_active(&mut self) {
+        let tab = &mut self.search_tabs[self.active_search_tab];
+        tab.selected_paths = tab.results.iter().map(|r| r.path.clone()).collect();
+        if tab.primary_selected.is_none() {
+            tab.primary_selected = tab.results.first().map(|r| r.path.clone());
+        }
+    }
+
+    fn select_none_active(&mut self) {
+        let tab = &mut self.search_tabs[self.active_search_tab];
+        tab.selected_paths.clear();
+        tab.primary_selected = None;
+    }
+
+    fn invert_selection_active(&mut self) {
+        let tab = &mut self.search_tabs[self.active_search_tab];
+        let flipped: Vec<String> = tab
+            .results
+            .iter()
+            .filter(|r| !tab.selected_paths.contains(&r.path))
+            .map(|r| r.path.clone())
+            .collect();
+        tab.primary_selected = flipped.first().cloned();
+        tab.selected_paths = flipped.into_iter().collect();
+    }
+
+    /// Header text: the folder name (and full path) being browsed, not the app name.
+    fn header_location(&self) -> (String, String) {
+        if self.active_tab != ActiveTab::Explorer {
+            let n = match self.active_tab {
+                ActiveTab::Duplicates => "Duplicates",
+                ActiveTab::SqlPlayground => "SQL Playground",
+                ActiveTab::DrivesAndSettings => "Drives & Settings",
+                ActiveTab::Guide => "Guide",
+                ActiveTab::Explorer => "Seeker",
+            };
+            return (n.to_string(), String::new());
+        }
+        let tab = &self.search_tabs[self.active_search_tab];
+        match &tab.location {
+            TabLocation::ThisPc => ("This PC".to_string(), String::new()),
+            TabLocation::AllIndexed => ("All Indexed Files".to_string(), String::new()),
+            TabLocation::Folder(f) => {
+                let trimmed = f.trim().trim_end_matches(['\\', '/']);
+                let name = if trimmed.len() == 2 && trimmed.ends_with(':') {
+                    format!("{}\\", trimmed)
+                } else {
+                    Path::new(trimmed)
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(trimmed)
+                        .to_string()
+                };
+                (name, f.clone())
+            }
+        }
+    }
+
     fn ui_nav_pane(&mut self, ui: &mut egui::Ui) {
+        let pane_ctx = ui.ctx().clone();
         let mut nav_target: Option<TabLocation> = None;
         let mut new_tab_target: Option<TabLocation> = None;
         let mut unpin_target: Option<String> = None;
@@ -2366,12 +2453,26 @@ impl HanapApp {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("Quick Access")
-                            .strong()
-                            .small()
-                            .color(Color32::from_rgb(150, 200, 255)),
-                    );
+                    if self.config.show_preview_pane {
+                        egui::CollapsingHeader::new(
+                            RichText::new("Preview").strong().color(theme::ACCENT_SOFT),
+                        )
+                        .id_salt("sec_preview")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            self.ui_preview_pane(&pane_ctx, ui);
+                        });
+                        ui.add_space(4.0);
+                    }
+                    if !self.config.show_nav_pane {
+                        return;
+                    }
+                    egui::CollapsingHeader::new(
+                        RichText::new("Quick Access").strong().color(theme::ACCENT_SOFT),
+                    )
+                    .id_salt("sec_quick")
+                    .default_open(true)
+                    .show(ui, |ui| {
 
                     let all_sel = active_loc == TabLocation::AllIndexed;
                     if ui
@@ -2393,7 +2494,7 @@ impl HanapApp {
                             drop_target = Some(kf.path.clone());
                             ui.painter().rect_stroke(
                                 resp.rect,
-                                4.0,
+                                0.0,
                                 egui::Stroke::new(1.0_f32, theme::ACCENT),
                             );
                         }
@@ -2430,7 +2531,7 @@ impl HanapApp {
                             drop_target = Some(pf.clone());
                             ui.painter().rect_stroke(
                                 resp.rect,
-                                4.0,
+                                0.0,
                                 egui::Stroke::new(1.0_f32, theme::ACCENT),
                             );
                         }
@@ -2455,6 +2556,7 @@ impl HanapApp {
                     if ui.selectable_label(false, "🗑 Recycle Bin").clicked() {
                         open_recycle = true;
                     }
+                    });
 
                     ui.add_space(6.0);
                     ui.separator();
@@ -2578,7 +2680,7 @@ impl HanapApp {
                 *drop_target = Some(path.to_string());
                 ui.painter().rect_stroke(
                     resp.rect,
-                    4.0,
+                    0.0,
                     egui::Stroke::new(1.0_f32, theme::ACCENT),
                 );
             }
@@ -2638,7 +2740,7 @@ impl HanapApp {
                 egui::Frame::none()
                     .fill(fill)
                     .stroke(stroke)
-                    .rounding(4.0)
+                    .rounding(0.0)
                     .inner_margin(egui::Margin::symmetric(8.0, 3.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -2660,7 +2762,7 @@ impl HanapApp {
 
             if ui
                 .small_button("➕")
-                .on_hover_text("New Explorer Tab (Ctrl+T)")
+                .on_hover_text("New Seeker Tab (Ctrl+T)")
                 .clicked()
             {
                 add_new_tab = true;
@@ -2703,28 +2805,17 @@ impl HanapApp {
             let can_fwd = !tab.forward_stack.is_empty();
             let can_up = tab.location != TabLocation::ThisPc;
 
-            if ui
-                .add_enabled(can_back, egui::Button::new("←"))
-                .on_hover_text("Back (Alt+Left / Backspace)")
-                .clicked()
-            {
-                do_back = true;
-            }
-            if ui
-                .add_enabled(can_fwd, egui::Button::new("→"))
-                .on_hover_text("Forward (Alt+Right)")
-                .clicked()
-            {
-                do_fwd = true;
-            }
-            if ui
-                .add_enabled(can_up, egui::Button::new("↑"))
-                .on_hover_text("Up one level (Alt+Up)")
-                .clicked()
-            {
+            // Fixed order, always in the same place: Up, Back, Forward, Refresh.
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Up, "Up one level (Alt+Up)", can_up).clicked() {
                 do_up = true;
             }
-            if ui.button("⟳").on_hover_text("Refresh (F5)").clicked() {
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Back, "Back (Alt+Left / Backspace)", can_back).clicked() {
+                do_back = true;
+            }
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Forward, "Forward (Alt+Right)", can_fwd).clicked() {
+                do_fwd = true;
+            }
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Refresh, "Refresh (F5)", true).clicked() {
                 do_refresh = true;
             }
 
@@ -2745,11 +2836,10 @@ impl HanapApp {
                 }
 
                 let tab = &mut self.search_tabs[self.active_search_tab];
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut tab.address_input)
+                let resp = { let mut __r = ui.add(egui::TextEdit::singleline(&mut tab.address_input)
                         .desired_width(addr_w)
                         .hint_text(r"Type path (e.g. E:\Videos or This PC) — Tab to autocomplete"),
-                );
+                ); if crate::ui_icons::text_menu(&__r, &mut tab.address_input) { __r.mark_changed(); } __r };
                 if self.focus_address_once {
                     resp.request_focus();
                     self.focus_address_once = false;
@@ -2800,7 +2890,7 @@ impl HanapApp {
                 egui::Frame::none()
                     .fill(theme::BG_BASE)
                     .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
-                    .rounding(4.0)
+                    .rounding(0.0)
                     .inner_margin(egui::Margin::symmetric(6.0, 3.0))
                     .show(ui, |ui| {
                         ui.set_min_width(addr_w);
@@ -2815,7 +2905,7 @@ impl HanapApp {
                             }
 
                             // Chevron dropdown right after This PC showing all drives
-                            ui.menu_button("▸", |ui| {
+                            crate::ui_icons::crumb_arrow(ui, |ui| {
                                 for drv in &sys_drives_snap {
                                     if ui
                                         .button(format!("{} {}", drv.kind.icon(), drv.display_name()))
@@ -2844,7 +2934,7 @@ impl HanapApp {
                                             drop_target = Some(seg_path.clone());
                                             ui.painter().rect_stroke(
                                                 btn_resp.rect,
-                                                3.0,
+                                                0.0,
                                                 egui::Stroke::new(1.0_f32, theme::ACCENT),
                                             );
                                         }
@@ -2858,7 +2948,7 @@ impl HanapApp {
 
                                         let seg_id = ui.id().with(("crumb_dd", &seg_path));
                                         ui.push_id(seg_id, |ui| {
-                                            ui.menu_button("▸", |ui| {
+                                            crate::ui_icons::crumb_arrow(ui, |ui| {
                                                 let subs = self
                                                     .tree_children_cache
                                                     .entry(seg_path.clone())
@@ -2958,7 +3048,7 @@ impl HanapApp {
                 s_resp.request_focus();
                 self.focus_search_once = false;
             }
-            if s_resp.changed() {
+            if s_resp.changed() | crate::ui_icons::text_menu(&s_resp, &mut tab.query.text) {
                 tab.dirty = true;
             }
             if !tab.query.text.is_empty() && ui.small_button("×").on_hover_text("Clear search").clicked()
@@ -3080,7 +3170,7 @@ impl HanapApp {
                     }
                 }
 
-                ui.menu_button("Filters ▾", |ui| {
+                crate::ui_icons::menu_icon(ui, crate::ui_icons::Icon::Filter, "Filters", true, |ui| {
                     for (label, token) in [
                         ("MP4 files (ext:mp4)", "ext:mp4"),
                         ("Videos (kind:video)", "kind:video"),
@@ -3129,49 +3219,31 @@ impl HanapApp {
             && (!self.clipboard_paths.is_empty() || !get_clipboard_files().is_empty());
 
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(in_folder.is_some(), egui::Button::new("📁 New folder"))
-                .on_hover_text("Create new folder (Ctrl+Shift+N)")
-                .clicked()
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::NewFolder, "Create new folder (Ctrl+Shift+N)", in_folder.is_some()).clicked()
             {
                 create_folder_clicked = true;
             }
-            if ui
-                .add_enabled(has_selection, egui::Button::new("✂ Cut"))
-                .on_hover_text("Cut (Ctrl+X)")
-                .clicked()
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Cut, "Cut (Ctrl+X)", has_selection).clicked()
             {
                 pending_actions.push(ItemAction::CutFiles(selected_list.clone()));
             }
-            if ui
-                .add_enabled(has_selection, egui::Button::new("📋 Copy"))
-                .on_hover_text("Copy (Ctrl+C)")
-                .clicked()
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Copy, "Copy (Ctrl+C)", has_selection).clicked()
             {
                 pending_actions.push(ItemAction::CopyFiles(selected_list.clone()));
             }
-            if ui
-                .add_enabled(can_paste, egui::Button::new("📌 Paste"))
-                .on_hover_text("Paste (Ctrl+V)")
-                .clicked()
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Paste, "Paste (Ctrl+V)", can_paste).clicked()
             {
                 if let Some(ref dir) = in_folder {
                     pending_actions.push(ItemAction::PasteInto(dir.clone()));
                 }
             }
-            if ui
-                .add_enabled(primary_rec.is_some(), egui::Button::new("✏ Rename"))
-                .on_hover_text("Rename (F2)")
-                .clicked()
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Rename, "Rename (F2)", primary_rec.is_some()).clicked()
             {
                 if let Some(rec) = primary_rec.clone() {
                     pending_actions.push(ItemAction::BeginRename(rec));
                 }
             }
-            if ui
-                .add_enabled(has_selection, egui::Button::new("🗑 Delete"))
-                .on_hover_text("Move to Recycle Bin (Del)")
-                .clicked()
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Delete, "Move to Recycle Bin (Del)", has_selection).clicked()
             {
                 pending_actions.push(ItemAction::Trash(selected_list.clone()));
             }
@@ -3181,16 +3253,23 @@ impl HanapApp {
                 .map(|r| r.path.clone())
                 .or_else(|| self.selected_drive_root.clone())
                 .or_else(|| in_folder.clone());
-            if ui
-                .add_enabled(prop_target.is_some(), egui::Button::new("ℹ Props"))
-                .on_hover_text("Windows Properties (Alt+Enter)")
-                .clicked()
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Info, "Windows Properties (Alt+Enter)", prop_target.is_some()).clicked()
             {
                 if let Some(p) = prop_target {
                     pending_actions.push(ItemAction::OpenProperties(p));
                 }
             }
 
+            ui.separator();
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::SelectAll, "Select all (Ctrl+A)", true).clicked() {
+                self.select_all_active();
+            }
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::SelectNone, "Select none (Esc)", has_selection).clicked() {
+                self.select_none_active();
+            }
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::InvertSelection, "Invert selection (Ctrl+I)", true).clicked() {
+                self.invert_selection_active();
+            }
             ui.separator();
 
             let prev_view = self.config.view_mode;
@@ -3218,7 +3297,7 @@ impl HanapApp {
 
             let mut autofit_all_toolbar = false;
             if self.config.view_mode == ViewMode::Details {
-                ui.menu_button("Columns ▾", |ui| {
+                crate::ui_icons::menu_icon(ui, crate::ui_icons::Icon::Columns, "Columns", false, |ui| {
                     for col in &mut self.config.column_specs {
                         if col.id == ColumnId::Name {
                             continue;
@@ -3230,16 +3309,16 @@ impl HanapApp {
                     ui.separator();
                     if ui.button("↔ Size All Columns to Fit").clicked() {
                         autofit_all_toolbar = true;
-                        ui.close_menu();
+                        ui.memory_mut(|m| m.close_popup());
                     }
                     if ui.button("⚙ More… (Choose Details)").clicked() {
                         self.show_choose_details = true;
-                        ui.close_menu();
+                        ui.memory_mut(|m| m.close_popup());
                     }
                     if ui.button("↺ Reset Columns").clicked() {
                         self.config.column_specs = default_column_specs();
                         config_changed = true;
-                        ui.close_menu();
+                        ui.memory_mut(|m| m.close_popup());
                     }
                 });
             }
@@ -3405,7 +3484,7 @@ impl HanapApp {
                                         };
                                         let frame_resp = egui::Frame::none()
                                             .fill(fill)
-                                            .rounding(6.0)
+                                            .rounding(0.0)
                                             .stroke(stroke)
                                             .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                                             .show(ui, |ui| {
@@ -3433,7 +3512,7 @@ impl HanapApp {
                                             if !is_sel {
                                                 ui.painter().rect_filled(
                                                     frame_resp.rect,
-                                                    6.0,
+                                                    0.0,
                                                     Color32::from_rgba_unmultiplied(255, 255, 255, 14),
                                                 );
                                             }
@@ -3473,7 +3552,7 @@ impl HanapApp {
                             if cfg!(windows) {
                                 let rb_resp = egui::Frame::none()
                                     .fill(Color32::TRANSPARENT)
-                                    .rounding(6.0)
+                                    .rounding(0.0)
                                     .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                                     .show(ui, |ui| {
                                         ui.set_width(card_w - 20.0);
@@ -3499,7 +3578,7 @@ impl HanapApp {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                     ui.painter().rect_filled(
                                         rb_resp.rect,
-                                        6.0,
+                                        0.0,
                                         Color32::from_rgba_unmultiplied(255, 255, 255, 14),
                                     );
                                 }
@@ -3562,7 +3641,7 @@ impl HanapApp {
 
                                     let frame_resp = egui::Frame::none()
                                         .fill(fill)
-                                        .rounding(6.0)
+                                        .rounding(0.0)
                                         .stroke(if is_sel {
                                             egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE)
                                         } else {
@@ -3572,7 +3651,21 @@ impl HanapApp {
                                         .show(ui, |ui| {
                                             ui.set_width(card_w - 20.0);
                                             ui.horizontal(|ui| {
-                                                ui.label(RichText::new(drv.kind.icon()).size(26.0));
+                                                {
+                                                    let full = drv.is_ready && drv.total_bytes > 0
+                                                        && (drv.used_bytes() as f32 / drv.total_bytes as f32) >= 0.90;
+                                                    let art = if !drv.is_ready {
+                                                        crate::art::Art::DriveOffline
+                                                    } else if full {
+                                                        crate::art::Art::DriveRed
+                                                    } else {
+                                                        crate::art::Art::DriveGray
+                                                    };
+                                                    let (ir, _) = ui.allocate_exact_size(Vec2::splat(52.0), egui::Sense::hover());
+                                                    if !crate::art::paint_art(ui, art, ir, Color32::WHITE) {
+                                                        ui.painter().text(ir.center(), egui::Align2::CENTER_CENTER, drv.kind.icon(), egui::FontId::proportional(26.0), theme::TEXT_PRIMARY);
+                                                    }
+                                                }
                                                 ui.vertical(|ui| {
                                                     ui.horizontal(|ui| {
                                                         ui.label(
@@ -3594,15 +3687,24 @@ impl HanapApp {
                                                         let bar_color = if frac >= 0.90 {
                                                             Color32::from_rgb(224, 82, 82)
                                                         } else {
-                                                            Color32::from_rgb(59, 158, 255)
+                                                            Color32::from_rgb(64, 190, 96)
                                                         };
+                                                        let anim_cfg = self.config.anim.clone();
+                                                        let frac = crate::anim::value(
+                                                            ui.ctx(),
+                                                            egui::Id::new(("drive_bar", &drv.root_path)),
+                                                            frac,
+                                                            anim_cfg.drive_bars,
+                                                            &anim_cfg,
+                                                            0.7,
+                                                        );
                                                         let (bar_rect, _) = ui.allocate_exact_size(
                                                             Vec2::new(card_w - 72.0, 10.0),
                                                             egui::Sense::hover(),
                                                         );
                                                         ui.painter().rect_filled(
                                                             bar_rect,
-                                                            2.0,
+                                                            0.0,
                                                             Color32::from_rgb(48, 52, 62),
                                                         );
                                                         let filled_w = (bar_rect.width() * frac).max(2.0);
@@ -3610,7 +3712,7 @@ impl HanapApp {
                                                             bar_rect.min,
                                                             Vec2::new(filled_w, bar_rect.height()),
                                                         );
-                                                        ui.painter().rect_filled(filled_rect, 2.0, bar_color);
+                                                        ui.painter().rect_filled(filled_rect, 0.0, bar_color);
 
                                                         ui.label(
                                                             RichText::new(format!(
@@ -3656,7 +3758,7 @@ impl HanapApp {
                                         if !is_sel {
                                             ui.painter().rect_filled(
                                                 frame_resp.rect,
-                                                6.0,
+                                                0.0,
                                                 Color32::from_rgba_unmultiplied(255, 255, 255, 14),
                                             );
                                         }
@@ -3711,7 +3813,7 @@ impl HanapApp {
                                         } else {
                                             Color32::TRANSPARENT
                                         })
-                                        .rounding(6.0)
+                                        .rounding(0.0)
                                         .stroke(if is_sel {
                                             egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE)
                                         } else {
@@ -4339,20 +4441,20 @@ impl HanapApp {
             let highlight_rect = row_rect.shrink2(Vec2::new(2.0, 1.0));
             if is_selected {
                 ui.painter()
-                    .rect_filled(highlight_rect, 4.0, theme::BG_SELECTED);
+                    .rect_filled(highlight_rect, 0.0, theme::BG_SELECTED);
                 ui.painter().rect_stroke(
                     highlight_rect,
-                    4.0,
+                    0.0,
                     egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE),
                 );
                 let accent_bar = egui::Rect::from_min_size(
                     egui::pos2(highlight_rect.left() + 1.0, highlight_rect.top() + 3.0),
                     Vec2::new(3.0, (highlight_rect.height() - 6.0).max(4.0)),
                 );
-                ui.painter().rect_filled(accent_bar, 2.0, theme::ACCENT);
+                ui.painter().rect_filled(accent_bar, 0.0, theme::ACCENT);
             } else if resp.hovered() {
                 ui.painter()
-                    .rect_filled(highlight_rect, 4.0, theme::BG_HOVER);
+                    .rect_filled(highlight_rect, 0.0, theme::BG_HOVER);
             }
 
             if self.config.show_item_checkboxes {
@@ -4832,14 +4934,14 @@ impl HanapApp {
 
         if ui.is_rect_visible(rect) {
             if is_selected {
-                ui.painter().rect_filled(rect, 5.0, theme::BG_SELECTED);
+                ui.painter().rect_filled(rect, 0.0, theme::BG_SELECTED);
                 ui.painter().rect_stroke(
                     rect,
-                    5.0,
+                    0.0,
                     egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE),
                 );
             } else if resp.hovered() {
-                ui.painter().rect_filled(rect, 5.0, theme::BG_HOVER);
+                ui.painter().rect_filled(rect, 0.0, theme::BG_HOVER);
             }
 
             if self.config.show_item_checkboxes {
@@ -4950,13 +5052,13 @@ impl HanapApp {
                         if is_sel {
                             ui.painter().rect_filled(
                                 rect,
-                                3.0,
+                                0.0,
                                 theme::BG_SELECTED,
                             );
                         } else if resp.hovered() {
                             ui.painter().rect_filled(
                                 rect,
-                                3.0,
+                                0.0,
                                 theme::BG_HOVER,
                             );
                         }
@@ -5141,22 +5243,14 @@ impl HanapApp {
             }
         }
 
-        let icon_galley = egui::WidgetText::from(RichText::new(category_icon(&rec.category)).size(24.0))
-            .into_galley(
-                ui,
-                Some(egui::TextWrapMode::Extend),
-                thumb_box.width(),
-                egui::TextStyle::Body,
-            );
-        let pos = egui::pos2(
-            thumb_box.center().x - icon_galley.size().x * 0.5,
-            thumb_box.center().y - icon_galley.size().y * 0.5,
-        );
-        ui.painter()
-            .galley(pos, icon_galley, ui.visuals().text_color());
+        crate::art::paint_item(ui, thumb_box, &rec.name, &rec.ext, &rec.category, rec.is_dir, Color32::WHITE);
     }
 
     fn ui_icon_grid_view(&mut self, ctx: &Context, ui: &mut egui::Ui) {
+        {
+            let tab = &self.search_tabs[self.active_search_tab];
+            crate::anim::mark_location(ctx, &format!("{:?}", tab.location));
+        }
         let (base_w, base_h, base_thumb_h) = self.config.view_mode.base_card_dims();
         let scale = self.config.thumb_scale.clamp(0.55, 2.2);
         let card_w = (base_w * scale).clamp(105.0, 520.0);
@@ -5342,16 +5436,38 @@ impl HanapApp {
         let card_resp = card_resp.on_hover_text(&rec.path);
         let mut cb_rect: Option<egui::Rect> = None;
 
+        let anim_cfg = self.config.anim.clone();
+        let anim_id = egui::Id::new(("card_anim", &rec.path));
+        let hover_t = crate::anim::fade(ctx, anim_id.with("hv"), card_resp.hovered(), anim_cfg.hover_fade, &anim_cfg, 0.14);
+        let grow_t = if anim_cfg.on(anim_cfg.hover_grow) {
+            crate::anim::fade(ctx, anim_id.with("gr"), card_resp.hovered(), true, &anim_cfg, 0.16)
+        } else {
+            0.0
+        };
+        let sel_t = crate::anim::fade(ctx, anim_id.with("sel"), is_selected, anim_cfg.select_glow, &anim_cfg, 0.22);
+        let sheen_t = if anim_cfg.on(anim_cfg.sheen) {
+            ctx.animate_bool_with_time(anim_id.with("sh"), card_resp.hovered(), 0.6 / anim_cfg.speed.clamp(0.25, 4.0))
+        } else {
+            0.0
+        };
+        if card_resp.clicked() || card_resp.secondary_clicked() {
+            if let Some(p) = card_resp.interact_pointer_pos() {
+                crate::anim::ripple_start(ctx, anim_id, p);
+            }
+        }
+        let reveal_t = crate::anim::cascade_t(ctx, idx, &anim_cfg);
+
         if ui.is_rect_visible(card_rect) {
-            if is_selected {
-                ui.painter().rect_filled(card_rect, 6.0, theme::BG_SELECTED);
-                ui.painter().rect_stroke(
-                    card_rect,
-                    6.0,
-                    egui::Stroke::new(1.0_f32, theme::ACCENT),
-                );
-            } else if card_resp.hovered() {
-                ui.painter().rect_filled(card_rect, 6.0, theme::BG_HOVER);
+            if sel_t > 0.0 {
+                ui.painter().rect_filled(card_rect, 0.0, theme::BG_SELECTED.gamma_multiply(sel_t));
+                if anim_cfg.on(anim_cfg.select_glow) {
+                    crate::anim::paint_glow(ui, card_rect, sel_t);
+                } else {
+                    ui.painter().rect_stroke(card_rect, 0.0, egui::Stroke::new(1.0_f32, theme::ACCENT));
+                }
+            }
+            if !is_selected && hover_t > 0.0 {
+                ui.painter().rect_filled(card_rect, 0.0, theme::BG_HOVER.gamma_multiply(hover_t));
             }
 
             if self.config.show_item_checkboxes {
@@ -5367,6 +5483,8 @@ impl HanapApp {
                 inner.min,
                 Vec2::new(inner.width(), thumb_h),
             );
+            // Hover grow: the icon swells a little toward the card edge.
+            let thumb_box = thumb_box.expand(grow_t * thumb_h * 0.04);
 
             let preview_path = if rec.category == "video" {
                 if rec.thumb_path.is_none()
@@ -5406,23 +5524,16 @@ impl HanapApp {
             }
 
             if !painted_thumb {
-                let icon_size = (thumb_h * 0.42).clamp(20.0, 54.0);
-                let icon_galley = egui::WidgetText::from(
-                    RichText::new(category_icon(&rec.category)).size(icon_size),
-                )
-                .into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Extend),
-                    thumb_box.width(),
-                    egui::TextStyle::Body,
-                );
-                let icon_pos = egui::pos2(
-                    thumb_box.center().x - icon_galley.size().x * 0.5,
-                    thumb_box.center().y - icon_galley.size().y * 0.5,
-                );
-                ui.painter()
-                    .galley(icon_pos, icon_galley, ui.visuals().text_color());
+                // The icon fills the whole thumbnail area: bigger view = bigger icon.
+                let tint = if is_cut {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 140)
+                } else {
+                    Color32::WHITE
+                };
+                crate::art::paint_item(ui, thumb_box, &rec.name, &rec.ext, &rec.category, rec.is_dir, tint);
             }
+
+            crate::anim::paint_sheen(ui, thumb_box, sheen_t);
 
             // Video duration badge overlay
             if let Some(dur) = rec.duration_sec {
@@ -5446,7 +5557,7 @@ impl HanapApp {
                 );
                 ui.painter().rect_filled(
                     pill_rect,
-                    3.0,
+                    0.0,
                     Color32::from_rgba_unmultiplied(12, 14, 18, 210),
                 );
                 ui.painter().galley(
@@ -5499,24 +5610,12 @@ impl HanapApp {
             &card_resp,
             actions,
         );
+        crate::anim::paint_ripple(ui, anim_id, card_rect, &anim_cfg);
+        crate::anim::paint_reveal(ui, card_rect.expand(1.0), reveal_t, theme::BG_BASE);
         attach_item_context_menu(&card_resp, rec, selected_snapshot, pinned_snapshot, actions);
     }
 
     fn ui_preview_pane(&mut self, ctx: &Context, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.heading("Preview");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("×")
-                    .on_hover_text("Hide Preview Pane (Alt+P)")
-                    .clicked()
-                {
-                    self.config.show_preview_pane = false;
-                    let _ = self.config.save();
-                }
-            });
-        });
-        ui.separator();
 
         // If on This PC and a drive or known folder is selected, preview its details
         let tab = &self.search_tabs[self.active_search_tab];
@@ -5554,7 +5653,7 @@ impl HanapApp {
                             }
                         });
                     ui.add_space(10.0);
-                    if ui.button("▶ Open Drive").clicked() {
+                    if crate::ui_icons::button(ui, crate::ui_icons::Icon::Open, "Open drive", true).clicked() {
                         self.navigate_active_tab(TabLocation::Folder(drv.root_path), true);
                     }
                     return;
@@ -5601,16 +5700,13 @@ impl HanapApp {
             let paths: Vec<String> = selected_recs.iter().map(|r| r.path.clone()).collect();
             let mut actions: Vec<ItemAction> = Vec::new();
             ui.horizontal_wrapped(|ui| {
-                if ui.button("📋 Copy").clicked() {
+                if crate::ui_icons::button(ui, crate::ui_icons::Icon::Copy, "Copy (Ctrl+C)", true).clicked() {
                     actions.push(ItemAction::CopyFiles(paths.clone()));
                 }
-                if ui.button("✂ Cut").clicked() {
+                if crate::ui_icons::button(ui, crate::ui_icons::Icon::Cut, "Cut (Ctrl+X)", true).clicked() {
                     actions.push(ItemAction::CutFiles(paths.clone()));
                 }
-                if ui
-                    .button(RichText::new("🗑 Recycle Bin").color(theme::DANGER))
-                    .clicked()
-                {
+                if crate::ui_icons::button(ui, crate::ui_icons::Icon::Delete, "Move to Recycle Bin (Del)", true).clicked() {
                     actions.push(ItemAction::Trash(paths));
                 }
             });
@@ -5686,7 +5782,7 @@ impl HanapApp {
                     .fill(theme::BG_SURFACE)
                     .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
                     .inner_margin(egui::Margin::same(6.0))
-                    .rounding(4.0)
+                    .rounding(0.0)
                     .show(ui, |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt(("text_preview_scroll", &rec.path))
@@ -5769,37 +5865,32 @@ impl HanapApp {
         ui.add_space(10.0);
         let mut actions: Vec<ItemAction> = Vec::new();
         ui.horizontal_wrapped(|ui| {
-            if ui.button("▶ Open").clicked() {
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Open, "Open (Enter)", true).clicked() {
                 actions.push(ItemAction::Open(rec.clone()));
             }
-            if ui.button("📂 Explorer").clicked() {
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Reveal, "Show in Windows Explorer", true).clicked() {
                 actions.push(ItemAction::RevealInExplorer(rec.path.clone()));
             }
-            if ui.button("✏ Rename").clicked() {
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Rename, "Rename (F2)", true).clicked() {
                 actions.push(ItemAction::BeginRename(rec.clone()));
             }
-            if ui.button("ℹ Properties").clicked() {
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Info, "Properties (Alt+Enter)", true).clicked() {
                 actions.push(ItemAction::OpenProperties(rec.path.clone()));
             }
             if rec.is_dir {
-                if ui.button("➕ New Tab").clicked() {
+                if crate::ui_icons::button(ui, crate::ui_icons::Icon::NewTab, "Open in new tab", true).clicked() {
                     actions.push(ItemAction::OpenFolderInNewTab(rec.path.clone()));
                 }
-            } else if ui.button("➕ Folder in Tab").clicked() {
+            } else if crate::ui_icons::button(ui, crate::ui_icons::Icon::NewTab, "Open its folder in a new tab", true).clicked() {
                 actions.push(ItemAction::OpenFolderInNewTab(rec.parent_dir.clone()));
             }
-            if rec.category == "video" && rec.id > 0 && ui.button("🔄 Refresh Frame").clicked() {
+            if rec.category == "video" && rec.id > 0 && crate::ui_icons::button(ui, crate::ui_icons::Icon::Refresh, "Refresh preview frame", true).clicked() {
                 actions.push(ItemAction::RefreshVideoFrame(rec.clone()));
             }
+            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Delete, "Move to Recycle Bin (Del)", true).clicked() {
+                actions.push(ItemAction::Trash(vec![rec.path.clone()]));
+            }
         });
-
-        ui.add_space(8.0);
-        if ui
-            .button(RichText::new("🗑 Move to Recycle Bin").color(theme::DANGER))
-            .clicked()
-        {
-            actions.push(ItemAction::Trash(vec![rec.path.clone()]));
-        }
 
         if !actions.is_empty() {
             self.handle_item_actions(ctx, actions);
@@ -5973,6 +6064,7 @@ impl HanapApp {
             .id(te_id)
             .desired_width(rect.width().max(40.0))
             .show(&mut child);
+        crate::ui_icons::text_menu(&output.response, &mut buf);
         if just_focused {
             output.response.request_focus();
             let stem_chars = Path::new(&old_path)
@@ -5994,7 +6086,9 @@ impl HanapApp {
         if esc_pressed {
             return true;
         }
-        if enter_pressed || (!just_focused && output.response.lost_focus()) {
+        if enter_pressed
+            || (!just_focused && output.response.lost_focus() && !output.response.context_menu_opened())
+        {
             self.commit_inline_rename(&old_path, &buf, true);
             return true;
         }
@@ -6111,7 +6205,7 @@ impl HanapApp {
         let painter = ui.painter();
         painter.rect_filled(
             rect,
-            2.0,
+            0.0,
             if is_selected {
                 theme::ACCENT
             } else {
@@ -6120,7 +6214,7 @@ impl HanapApp {
         );
         painter.rect_stroke(
             rect,
-            2.0,
+            0.0,
             egui::Stroke::new(
                 1.0_f32,
                 if is_selected {
@@ -6200,7 +6294,7 @@ impl HanapApp {
             if is_valid_drop && ctx.pointer_latest_pos().is_some_and(|p| rect.contains(p)) {
                 ui.painter().rect_stroke(
                     rect,
-                    4.0,
+                    0.0,
                     egui::Stroke::new(2.0_f32, theme::ACCENT),
                 );
                 self.drop_target_folder = Some(rec.path.clone());
@@ -6383,7 +6477,7 @@ impl HanapApp {
                         for file in &group.files {
                             egui::Frame::none()
                                 .fill(Color32::from_rgb(30, 33, 40))
-                                .rounding(6.0)
+                                .rounding(0.0)
                                 .inner_margin(8.0)
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
@@ -6483,12 +6577,11 @@ impl HanapApp {
                 );
             });
 
-            ui.add(
-                egui::TextEdit::multiline(&mut self.sql_input)
+            { let mut __r = ui.add(egui::TextEdit::multiline(&mut self.sql_input)
                     .code_editor()
                     .desired_rows(8)
                     .desired_width(f32::INFINITY),
-            );
+            ); if crate::ui_icons::text_menu_multiline(&__r, &mut self.sql_input) { __r.mark_changed(); } __r };
 
             ui.add_space(4.0);
             let run_hotkey = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
@@ -6671,16 +6764,14 @@ impl HanapApp {
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         ui.label("Add drive/folder:");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.new_drive_path)
+                        { let mut __r = ui.add(egui::TextEdit::singleline(&mut self.new_drive_path)
                                 .hint_text(r"e.g. D:\ or E:\Videos")
                                 .desired_width(180.0),
-                        );
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.new_drive_label)
+                        ); if crate::ui_icons::text_menu(&__r, &mut self.new_drive_path) { __r.mark_changed(); } __r };
+                        { let mut __r = ui.add(egui::TextEdit::singleline(&mut self.new_drive_label)
                                 .hint_text("Label")
                                 .desired_width(120.0),
-                        );
+                        ); if crate::ui_icons::text_menu(&__r, &mut self.new_drive_label) { __r.mark_changed(); } __r };
                         ui.checkbox(&mut self.new_drive_archive, "Archive");
                         if ui.button("Add").clicked() && !self.new_drive_path.trim().is_empty() {
                             let path = self.new_drive_path.trim().to_string();
@@ -6774,6 +6865,35 @@ impl HanapApp {
                     });
 
                     ui.add_space(14.0);
+                    ui.heading("Animations");
+                    {
+                        let an = &mut self.config.anim;
+                        let mut ch = false;
+                        ch |= ui.checkbox(&mut an.enabled, "Animations on").on_hover_text("Master switch. Off = nothing animates and the app only redraws when something changes.").changed();
+                        ui.add_enabled_ui(an.enabled, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Speed");
+                                for (lab, v) in [("Slow", 0.5_f32), ("Normal", 1.0), ("Fast", 2.0)] {
+                                    if ui.selectable_label((an.speed - v).abs() < 0.01, lab).clicked() {
+                                        an.speed = v;
+                                        ch = true;
+                                    }
+                                }
+                            });
+                            ch |= ui.checkbox(&mut an.hover_fade, "Hover fade").changed();
+                            ch |= ui.checkbox(&mut an.hover_grow, "Icon grows on hover").changed();
+                            ch |= ui.checkbox(&mut an.sheen, "Metal sheen on hover").changed();
+                            ch |= ui.checkbox(&mut an.select_glow, "Selection glow").changed();
+                            ch |= ui.checkbox(&mut an.ripple, "Click ripple").changed();
+                            ch |= ui.checkbox(&mut an.cascade, "Scan-line reveal when a folder opens").changed();
+                            ch |= ui.checkbox(&mut an.drive_bars, "Drive bars fill up").changed();
+                        });
+                        if ch {
+                            let _ = self.config.save();
+                        }
+                    }
+
+                    ui.add_space(14.0);
                     ui.heading("Default File Manager (Replace Windows Explorer for Folders)");
                     ui.label(
                         RichText::new(
@@ -6822,18 +6942,16 @@ impl HanapApp {
                         .spacing([12.0, 8.0])
                         .show(ui, |ui| {
                             ui.label("Database & Thumbnail Cache folder:");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.config.data_dir)
+                            { let mut __r = ui.add(egui::TextEdit::singleline(&mut self.config.data_dir)
                                     .desired_width(360.0),
-                            );
+                            ); if crate::ui_icons::text_menu(&__r, &mut self.config.data_dir) { __r.mark_changed(); } __r };
                             ui.end_row();
 
                             ui.label("FFmpeg / FFprobe folder (optional):");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.config.ffmpeg_dir)
+                            { let mut __r = ui.add(egui::TextEdit::singleline(&mut self.config.ffmpeg_dir)
                                     .hint_text(r"Leave blank for PATH, or e.g. E:\dev\Programs\ffmpeg\bin")
                                     .desired_width(360.0),
-                            );
+                            ); if crate::ui_icons::text_menu(&__r, &mut self.config.ffmpeg_dir) { __r.mark_changed(); } __r };
                             ui.end_row();
                         });
 
@@ -6856,7 +6974,10 @@ impl HanapApp {
                     });
 
                     ui.add_space(8.0);
-                    if ui.button("💾 Save Settings & Re-check Tools").clicked() {
+                    let save_clicked = ui.button("💾 Save Settings & Re-check Tools").clicked();
+                    if save_clicked && self.config.data_dir.trim().is_empty() {
+                        self.status_line = "Not saved: the Database & Thumbnail Cache folder can't be empty.".to_string();
+                    } else if save_clicked {
                         let _ = self.config.ensure_data_dirs();
                         let _ = self.config.save();
                         self.ffmpeg_status = check_ffmpeg_available(&self.config.ffmpeg_dir);
@@ -7267,10 +7388,10 @@ fn paint_aligned_cell_dimmed(
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     if ui.is_rect_visible(rect) {
         if let Some(fill) = base_fill {
-            ui.painter().rect_filled(rect, 2.0, fill);
+            ui.painter().rect_filled(rect, 0.0, fill);
         } else if resp.hovered() {
             if let Some(fill) = hover_fill {
-                ui.painter().rect_filled(rect, 2.0, fill);
+                ui.painter().rect_filled(rect, 0.0, fill);
             }
         }
         let text_rect = egui::Rect::from_min_max(

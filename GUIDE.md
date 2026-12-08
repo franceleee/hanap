@@ -1,0 +1,237 @@
+# Hanap 1.0.0 Guide
+
+Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
+
+## Start here
+
+### What Hanap is
+
+Hanap is a fast file browser and search tool for Windows 10 and 11. Seeker browses folders, search finds files across your indexed drives in an instant.
+
+Hanap has four tabs along the top: Seeker (browse folders and drives), Duplicates (find exact copies), SQL Playground (practice SQL on your own file list) and Drives & Settings. The header shows the folder you are in, not the app name, and the window title follows it too. The left panel holds the Preview, Quick Access and the This PC tree. Everything you would click is a symbol button; hover any of them to see its name and shortcut.
+
+*Also searched as: what is this, overview, about*
+
+### Your first run
+
+Open Drives & Settings, confirm your drives, then press Scan All Active Drives. Search works once the scan finishes.
+
+1. Open Drives & Settings.
+2. Check the drive list. Mark slow or rarely used drives (like B:) as Archive so they stay searchable without constant rescans.
+3. Press Scan All Active Drives. Press Scan Now on an archive drive once.
+4. Optional: set the FFmpeg folder and press Scan Video Lengths & Previews to get video durations and preview frames.
+5. Go back to Seeker and start browsing or searching. Ctrl+F jumps to the search box.
+
+*Also searched as: setup, getting started, index drives, scan*
+
+### This Guide
+
+Press F1 or the Guide tab. Type in the search box to filter; click a topic to read it.
+
+The Guide search matches titles, the text and everyday phrases (for example "go back a folder" finds Back). Topics link to related topics at the bottom. The same text is saved in GUIDE.md in the app folder so you can read it outside the app.
+
+*Also searched as: help, manual, how do i, f1*
+
+## Seeker
+
+### Header and window title
+
+The large name at the top left is the folder you are in. The smaller grey text next to it is the full path.
+
+On This PC the header reads This PC. On the other tabs it shows the tab name. Hover the name to see the full path. The window title (taskbar) follows the same path, so you can tell Hanap windows apart.
+
+*Also searched as: title bar, where am i, current folder, path*
+
+### Up, Back, Forward, Refresh
+
+The four arrows at the far left: Up goes to the parent folder, then Back, Forward, and Refresh. They never move or disappear.
+
+Up (Alt+Up) goes to the folder that contains this one. Back (Alt+Left or Backspace) and Forward (Alt+Right) step through the folders you visited in this tab. Refresh (F5) re-reads the folder. When a button cannot do anything (for example Back on the first folder) it dims but stays in place, so your hand always finds it.
+
+*Also searched as: go back, previous folder, parent folder, go up, reload*
+
+### Address bar
+
+Click a folder name in the bar to jump there. Click the small arrow after a name to pick one of its subfolders.
+
+The bar shows the path as clickable pieces. The small arrow after each piece lists that folder's subfolders. The arrow after This PC lists your drives. Click the empty part of the bar (or press Ctrl+L or Alt+D) to type a path; Tab completes it and Enter goes there. Middle-click a piece to open it in a new tab. Drag files onto a piece to move them there.
+
+*Also searched as: breadcrumb, type a path, path bar, jump to folder*
+
+### Tabs
+
+Each tab browses its own folder. Ctrl+T opens a tab, Ctrl+W closes one, middle-click a folder to open it in a new tab.
+
+Tabs keep their own history for Back and Forward and their own search. The plus button at the end of the tab strip opens a new Seeker tab.
+
+*Also searched as: new tab, close tab, multiple folders*
+
+## Left panel
+
+### Left panel layout
+
+From top to bottom: Preview, Quick Access, then This PC with your drives and folders. Click a section heading to fold it.
+
+The right-hand panel is gone; everything lives on the left. Drag the panel edge to make it wider. Folded sections stay folded until you open them again. Alt+P shows or hides the Preview section.
+
+*Also searched as: side panel, sidebar, collapse, fold*
+
+### Preview
+
+Shows the selected item: a picture, a video frame, or drive details, with action buttons under it.
+
+With one item selected you see its preview, size, dates and folder, plus symbol buttons for Open, Show in Windows Explorer, Rename, Properties, Open in new tab, Refresh preview frame (videos) and Move to Recycle Bin. With several items selected it shows a summary with Copy, Cut and Recycle Bin. On This PC, selecting a drive shows its space and an Open drive button.
+
+*Also searched as: preview pane, details, thumbnail, alt+p*
+
+### Quick Access
+
+Your usual folders (Desktop, Downloads, Documents and so on), All Indexed Files, pinned folders and the Recycle Bin.
+
+Right-click a folder and choose Pin to Quick Access to add it here; right-click a pinned folder to unpin it. Middle-click opens in a new tab. Drag files onto an entry to move them there.
+
+*Also searched as: favorites, pinned, shortcuts, pin folder*
+
+### This PC tree
+
+Your drives and their folders as a tree. Click to open, use the arrows to unfold.
+
+Offline drives you configured still show so you can see their indexed files. Drag files onto a folder in the tree to move them.
+
+*Also searched as: drives, tree, navigation pane*
+
+## Views and icons
+
+### Views
+
+Eight views: Extra large, Large, Medium and Small icons, List, Details, Tiles and Content. Pick one from View, or press Ctrl+Shift+1 to 8.
+
+Details shows columns you can sort, resize and choose (Columns button). Icon views show pictures and video frames as thumbnails. Group lets you group by type, date, size and more. Right-click empty space for the same View, Sort and Group menus.
+
+*Also searched as: change view, list view, details view, thumbnails*
+
+### Icon size and zoom
+
+Ctrl + mouse wheel or the Zoom slider makes icons bigger or smaller. The icon itself grows; the gap around it stays small.
+
+Folders use the brushed metal art (Music, Pictures, Documents, Videos, Downloads and Desktop have their own). Files show a steel page with a coloured band for their kind and the extension written on it. Pictures and videos show their real thumbnail when one is available.
+
+*Also searched as: bigger icons, zoom, icon size, make icons larger*
+
+## Selecting
+
+### Select all, none, invert
+
+Select all (Ctrl+A), Select none (Esc) and Invert selection (Ctrl+I) are the three square buttons in the toolbar.
+
+Click selects one item. Ctrl+click adds or removes items. Shift+click selects a range. Drag a box on empty space to select many (hold Ctrl or Shift to add). Turn on item check boxes in the View menu to select with ticks. Arrow keys move the selection; Enter opens it.
+
+*Also searched as: select everything, deselect, invert, check boxes, marquee*
+
+## Files
+
+### Toolbar buttons
+
+New folder, Cut, Copy, Paste, Rename, Delete and Properties are symbol buttons. Hover one to see its name and shortcut.
+
+Buttons that cannot act right now are dimmed (for example Paste with nothing copied). Filters (funnel) adds ready-made search filters. Columns appears in Details view.
+
+*Also searched as: buttons, commands, tool bar*
+
+### Copy, cut, paste, move
+
+Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes into the open folder. Dragging files onto a folder moves them.
+
+Paste works with files copied in Windows Explorer too, and files copied in Hanap can be pasted in Explorer. If a file with the same name exists you choose Replace, Skip or Keep both. A transfer can be cancelled; files already copied stay, the rest are left untouched.
+
+*Also searched as: copy files, move files, paste, drag and drop, duplicate name*
+
+### Rename and new folder
+
+F2 renames in place; Ctrl+Shift+N makes a new folder and starts renaming it.
+
+When renaming a file only the name part is selected, so the extension stays unless you change it. Enter saves, Esc cancels and leaves the old name.
+
+*Also searched as: rename file, new folder, f2*
+
+### Delete and undo
+
+Del moves to the Recycle Bin. Shift+Del deletes permanently after a confirmation. Ctrl+Z undoes, Ctrl+Y redoes.
+
+Undo covers rename, move, copy and recycle. Permanent deletes cannot be undone.
+
+*Also searched as: remove, recycle bin, undo, redo, trash*
+
+### Right-click in text boxes
+
+Every text box (address bar, search, rename, settings, SQL) has a right-click menu: Cut, Copy, Paste, Select all, Clear.
+
+Copy copies the selected text, or the whole box when nothing is selected. Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+A keep working as usual.
+
+*Also searched as: copy paste not working, right click text, clipboard*
+
+## Search
+
+### Searching
+
+Type in the search box (Ctrl+F). Inside a folder it searches that folder; on This PC it searches every indexed drive.
+
+Search words can be mixed with filters: ext:mp4, kind:video, kind:image, size:>100mb, date:today, date:week, date:month. The funnel button adds these for you. The x clears the search.
+
+*Also searched as: find file, filter, search syntax, ctrl+f*
+
+## Other tabs
+
+### Duplicates
+
+Finds files that are exactly the same, byte for byte. Nothing is deleted unless you choose it.
+
+The scan checks size first, then the start and end of each file, then a full BLAKE3 hash. You pick which copies go to the Recycle Bin.
+
+*Also searched as: duplicate files, same files, free space*
+
+### SQL Playground
+
+Practice SQL on your own file list. It is read-only, so nothing can be changed or broken.
+
+Click a starter query or write your own and press Ctrl+Enter. The cheat sheet lists the tables and columns.
+
+*Also searched as: sql, query, learn sql*
+
+### Drives and Settings
+
+Add or remove drives and folders to index, set the data folder and FFmpeg folder, and change behaviour.
+
+The data folder holds the database and thumbnail cache; keep it off C:. Archive drives are searchable without constant rescans.
+
+*Also searched as: settings, options, preferences, add drive*
+
+## Animations
+
+### Animations
+
+Hover fade, icon grow, metal sheen, selection glow, click ripple, scan-line reveal and drive bars. One master switch and a speed setting in Drives & Settings.
+
+Every effect is drawn directly and only runs while it is moving, so Hanap uses no extra CPU when you are not touching it. Turn off the master switch and nothing animates. Speed: Slow, Normal or Fast. Each effect also has its own switch.
+
+*Also searched as: effects, motion, turn off animations, speed*
+
+## Replace Explorer
+
+### Making Hanap your file manager
+
+Drives & Settings can make Hanap open folders instead of Windows Explorer, and add Open in Hanap to the right-click menu. Both can be undone with one button. Win+E opens Hanap too.
+
+Make Hanap Default File Manager: folders and drives opened from other apps and shortcuts open in Hanap, and so does Win+E. Restore Windows Explorer Default puts it back. Add Open in Hanap to Windows Right-Click Menu adds a menu entry on folders, drives and folder backgrounds. These changes only touch your own user settings (no admin rights). Special Windows places like Control Panel and Recycle Bin still open in Explorer. Windows Open and Save dialogs inside other apps are not replaced; that is a separate experiment, not part of 1.0.0.
+
+*Also searched as: default file manager, replace explorer, open with hanap, right click menu*
+
+## Reference
+
+### Keyboard shortcuts
+
+F1 Guide, Ctrl+F search, Ctrl+L or Alt+D address bar, Ctrl+T / Ctrl+W tabs, Alt+Left / Alt+Right / Alt+Up navigate, F5 refresh, F2 rename, Del recycle.
+
+Ctrl+A select all, Ctrl+I invert selection, Esc clear selection, Ctrl+C / Ctrl+X / Ctrl+V copy, cut, paste, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+Shift+N new folder, Shift+Del permanent delete, Alt+Enter properties, Alt+P preview, Ctrl+Shift+1 to 8 views, Ctrl + mouse wheel zoom, Backspace back, Enter open.
+
+*Also searched as: hotkeys, keys, keyboard*

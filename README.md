@@ -2,6 +2,10 @@
 
 **Hanap** is a lightweight, native Rust replacement for Windows 10 Search built around **SQLite**, with single-frame video previews, duration sorting, exact duplicate file detection, a read-only SQL learning playground, and a lightweight seasonal visual flourish (falling snow in winter, blossoms in spring, fireflies in summer, leaves in autumn).
 
+## 1.0.0
+- **Seeker** (the file browser) with the folder name and path in the header, everything on one left panel, symbol buttons with tooltips, sharp-cornered look, brushed metal icon art, and light animations you can switch off.
+- **Guide** inside the app (F1), also saved as [GUIDE.md](GUIDE.md).
+
 ## Key Features
 - **Fast Search Across All Drives:** Indexes `A:\`, `E:\`, `B:\` (Archive), `C:\`, or any custom folder into a single SQLite database stored on `E:\dev\hanap_data` (or `A:\dev\hanap_data` — never `C:\`).
 - **Archive-Friendly (`B:\`):** Mark `B:\` as an Archive drive so it stays searchable and sortable in SQLite without constantly re-scanning or waking up the drive.

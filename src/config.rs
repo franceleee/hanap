@@ -76,6 +76,9 @@ pub struct AppConfig {
     pub duplicate_min_kb: u64,
     /// Skip system / noisy folders when scanning.
     pub ignored_folder_names: Vec<String>,
+    /// Animation switches (master toggle, speed, each effect).
+    #[serde(default)]
+    pub anim: crate::anim::AnimSettings,
 }
 
 impl Default for AppConfig {
@@ -98,6 +101,7 @@ impl Default for AppConfig {
             group_by: GroupBy::None,
             column_specs: default_column_specs(),
             flourish_mode: FlourishMode::Auto,
+            anim: crate::anim::AnimSettings::default(),
             ui_font_size: default_ui_font_size(),
             duplicate_min_kb: 100,
             ignored_folder_names: vec![
