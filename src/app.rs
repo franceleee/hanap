@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering as AtomicOrdering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -10,7 +10,7 @@ use egui::{Color32, Context, RichText, TextureHandle, Vec2};
 use notify::RecommendedWatcher;
 use walkdir::WalkDir;
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, PreviewScanSpeed};
 use crate::db::{
     map_kind_filter, parse_date_range, parse_size_condition, tokenize_search_text, Database,
 };
@@ -349,6 +349,10 @@ pub struct HanapApp {
     video_batch_cancel: Arc<AtomicBool>,
     video_batch_pause: Arc<AtomicBool>,
     video_batch_run_id: u64,
+    /// Live preview scan speed (read by the worker before each video).
+    video_batch_speed: Arc<AtomicU8>,
+    /// Last time a preview-scan tick refreshed the folder view (throttled so the scan does not slow browsing).
+    video_batch_last_refresh: Instant,
     status_line: String,
 
     // Seasonal flourish
@@ -360,7 +364,11 @@ pub struct HanapApp {
 }
 
 impl HanapApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, initial_folder: Option<String>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial_folder: Option<String>,
+        select_file: Option<String>,
+    ) -> Self {
         theme::configure_fonts(&cc.egui_ctx);
 
         let config = AppConfig::load();
@@ -481,15 +489,23 @@ impl HanapApp {
             video_batch_cancel: Arc::new(AtomicBool::new(false)),
             video_batch_pause: Arc::new(AtomicBool::new(false)),
             video_batch_run_id: 0,
+            video_batch_speed: Arc::new(AtomicU8::new(PreviewScanSpeed::Gentle.as_u8())),
+            video_batch_last_refresh: Instant::now(),
             status_line,
             flourish: SeasonalFlourish::new(),
             show_choose_details: false,
             choose_details_selected: 0,
         };
 
+        app.video_batch_speed
+            .store(app.config.preview_scan_speed.as_u8(), AtomicOrdering::Relaxed);
         app.refresh_stats();
         app.refresh_active_tab();
         app.sync_active_folder_watcher();
+        if let Some(f) = select_file {
+            // Window opened by Show in Hanap: select the file in its folder.
+            app.reveal_in_hanap(&f);
+        }
         if let Some(ref db) = app.db {
             if let Ok(groups) = load_duplicate_groups(db, (app.config.duplicate_min_kb * 1024) as i64)
             {
@@ -834,12 +850,21 @@ impl HanapApp {
                         );
                     } else {
                         self.status_line = format!(
-                            "Reading video lengths & previews: {} done, {} remaining...",
-                            processed, remaining
+                            "Reading video lengths & previews ({}): {} done, {} remaining...",
+                            self.config.preview_scan_speed.label(),
+                            processed,
+                            remaining
                         );
                     }
-                    need_refresh = true;
-                    need_stats = true;
+                    // Reloading the open folder every few videos is what made browsing sluggish;
+                    // refresh at most every 20 s while the scan runs (the end of the scan always refreshes).
+                    if remaining == 0
+                        || self.video_batch_last_refresh.elapsed() >= Duration::from_secs(20)
+                    {
+                        self.video_batch_last_refresh = Instant::now();
+                        need_refresh = true;
+                        need_stats = true;
+                    }
                 }
                 BgEvent::VideoBatchEnded {
                     run_id,
@@ -1054,16 +1079,58 @@ impl HanapApp {
         self.video_batch_pause = Arc::new(AtomicBool::new(false));
         self.video_batch_run_id += 1;
         self.video_batch_running = true;
-        self.status_line = "Reading video lengths & generating previews in background...".to_string();
+        self.video_batch_last_refresh = Instant::now();
+        self.status_line = format!(
+            "Reading video lengths & generating previews in background ({})...",
+            self.config.preview_scan_speed.label()
+        );
         probe_pending_videos_in_background(
             self.config.db_path(),
             self.config.thumbs_dir(),
             self.config.ffmpeg_dir.clone(),
             self.video_batch_cancel.clone(),
             self.video_batch_pause.clone(),
+            self.video_batch_speed.clone(),
             self.video_batch_run_id,
             self.bg_tx.clone(),
         );
+    }
+
+    /// Opens a separate Hanap window at the file's folder with the file selected.
+    fn open_in_new_hanap_window(&mut self, path: &str) {
+        let name = Path::new(path)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.to_string());
+        let exe = match std::env::current_exe() {
+            Ok(e) => e,
+            Err(e) => {
+                self.status_line = format!("Could not find Hanap's own program file: {}", e);
+                return;
+            }
+        };
+        match std::process::Command::new(exe).arg("--select").arg(path).spawn() {
+            Ok(_) => self.status_line = format!("Opened a new Hanap window at {}.", name),
+            Err(e) => self.status_line = format!("Could not open a new Hanap window: {}", e),
+        }
+    }
+
+    /// Preview scan speed choice. Same control in Drives & Settings and in the bottom bar.
+    fn ui_preview_speed_picker(&mut self, ui: &mut egui::Ui) {
+        ui.label("Preview scan speed:");
+        for s in PreviewScanSpeed::ALL {
+            if ui
+                .selectable_label(self.config.preview_scan_speed == s, s.label())
+                .on_hover_text(s.tooltip())
+                .clicked()
+                && self.config.preview_scan_speed != s
+            {
+                self.config.preview_scan_speed = s;
+                self.video_batch_speed.store(s.as_u8(), AtomicOrdering::Relaxed);
+                let _ = self.config.save();
+                self.status_line = format!("Preview scan speed: {}.", s.label());
+            }
+        }
     }
 
     /// Shows a file inside Hanap: opens its folder in the active Seeker tab and selects it.
@@ -1974,6 +2041,8 @@ impl eframe::App for HanapApp {
                                 self.status_line =
                                     "Preview scan stopped. Previews made so far are kept.".to_string();
                             }
+                            ui.separator();
+                            self.ui_preview_speed_picker(ui);
                         }
                     });
                 });
@@ -6683,7 +6752,7 @@ impl HanapApp {
                                         }
                                         if ui
                                             .small_button("📁 Show in Hanap")
-                                            .on_hover_text("Open this file's folder in Seeker with the file selected")
+                                            .on_hover_text("Open a new Hanap window at this file's folder, with the file selected")
                                             .clicked()
                                         {
                                             show_in_hanap = Some(file.path.clone());
@@ -6720,7 +6789,7 @@ impl HanapApp {
                 self.trash_paths(&[p]);
             }
             if let Some(p) = show_in_hanap {
-                self.reveal_in_hanap(&p);
+                self.open_in_new_hanap_window(&p);
             }
         });
     }
@@ -6881,6 +6950,9 @@ impl HanapApp {
                         if ui.button("🎬 Scan Video Lengths & Previews").clicked() {
                             self.start_video_batch_probe();
                         }
+                    });
+                    ui.horizontal(|ui| {
+                        self.ui_preview_speed_picker(ui);
                     });
 
                     ui.add_space(8.0);

@@ -22,10 +22,26 @@ use app::HanapApp;
 
 fn main() -> eframe::Result<()> {
     // Optional folder/drive argument passed from Windows Explorer's "Open in Hanap" right-click menu.
-    let initial_folder = std::env::args()
-        .nth(1)
-        .map(|s| s.trim().trim_matches('"').to_string())
-        .filter(|s| !s.is_empty());
+    // "--select <file>" (used by Duplicates' Show in Hanap) opens a new window at the file's
+    // folder with that file selected.
+    let args: Vec<String> = std::env::args().collect();
+    let mut select_file: Option<String> = None;
+    let initial_folder = if args.get(1).map(|a| a == "--select").unwrap_or(false) {
+        select_file = args
+            .get(2)
+            .map(|s| s.trim().trim_matches('"').to_string())
+            .filter(|s| !s.is_empty());
+        select_file.as_ref().and_then(|f| {
+            std::path::Path::new(f)
+                .parent()
+                .map(|p| p.to_string_lossy().to_string())
+                .filter(|p| !p.is_empty())
+        })
+    } else {
+        args.get(1)
+            .map(|s| s.trim().trim_matches('"').to_string())
+            .filter(|s| !s.is_empty())
+    };
 
     // Pass Windows shell CLSID / special folders (e.g. Control Panel, Recycle Bin) straight to Explorer
     if let Some(ref arg) = initial_folder {
@@ -47,6 +63,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Hanap",
         options,
-        Box::new(move |cc| Ok(Box::new(HanapApp::new(cc, initial_folder)))),
+        Box::new(move |cc| Ok(Box::new(HanapApp::new(cc, initial_folder, select_file)))),
     )
 }

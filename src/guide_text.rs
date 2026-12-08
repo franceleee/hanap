@@ -176,7 +176,7 @@ pub const ENTRIES: &[Entry] = &[
         section: "Other tabs",
         title: "Duplicates",
         short: "Finds files that are exactly the same, byte for byte. Nothing is deleted unless you choose it.",
-        long: "The scan checks size first, then the start and end of each file, then a full BLAKE3 hash. While it runs, the Scan button turns into Pause (press again to Resume), with Stop next to it; Stop keeps the matches confirmed so far and the next scan continues from there. Each copy has Show in Hanap (opens its folder in Seeker with the file selected) and Show in Explorer (the same in Windows Explorer). You pick which copies go to the Recycle Bin. The video preview scan in the bottom bar also has Pause, Resume and Stop.",
+        long: "The scan checks size first, then the start and end of each file, then a full BLAKE3 hash. While it runs, the Scan button turns into Pause (press again to Resume), with Stop next to it; Stop keeps the matches confirmed so far and the next scan continues from there. Each copy has Show in Hanap (opens a new Hanap window at its folder with the file selected) and Show in Explorer (the same in Windows Explorer). You pick which copies go to the Recycle Bin. The video preview scan in the bottom bar also has Pause, Resume and Stop, plus a speed choice: Gentle (default, made to leave running while you work), Normal or Full speed. The same speed choice is next to Scan Video Lengths & Previews in Drives & Settings, and a change applies from the next video.",
         aka: &["duplicate files", "same files", "free space", "pause scan", "show in explorer", "show in hanap"],
     },
     Entry {
@@ -199,7 +199,7 @@ pub const ENTRIES: &[Entry] = &[
         key: "animations",
         section: "Animations",
         title: "Animations",
-        short: "Hover fade, icon grow, metal sheen, selection glow, click ripple, scan-line reveal and drive bars. One master switch and a speed setting in Drives & Settings.",
+        short: "Hover fade, icon grow, metal sheen (off by default), selection glow, click ripple, scan-line reveal and drive bars. One master switch and a speed setting in Drives & Settings.",
         long: "Every effect is drawn directly and only runs while it is moving, so Hanap uses no extra CPU when you are not touching it. Turn off the master switch and nothing animates. Speed: Slow, Normal or Fast. Each effect also has its own switch.",
         aka: &["effects", "motion", "turn off animations", "speed"],
     },

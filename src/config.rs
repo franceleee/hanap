@@ -79,6 +79,46 @@ pub struct AppConfig {
     /// Animation switches (master toggle, speed, each effect).
     #[serde(default)]
     pub anim: crate::anim::AnimSettings,
+    /// How hard the background video preview scan works (Gentle by default).
+    #[serde(default)]
+    pub preview_scan_speed: PreviewScanSpeed,
+}
+
+/// Background video preview scan speed. Gentle keeps Hanap and the PC responsive while it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum PreviewScanSpeed {
+    #[default]
+    Gentle,
+    Normal,
+    Full,
+}
+
+impl PreviewScanSpeed {
+    pub const ALL: [PreviewScanSpeed; 3] = [Self::Gentle, Self::Normal, Self::Full];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Gentle => "Gentle",
+            Self::Normal => "Normal",
+            Self::Full => "Full speed",
+        }
+    }
+
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            Self::Gentle => "Slowest. Lowest priority, one core, short rest after each video. Leave it running while you work.",
+            Self::Normal => "Below-normal priority, two cores, brief rest after each video.",
+            Self::Full => "As fast as possible. Best when you are away from the PC.",
+        }
+    }
+
+    pub fn as_u8(self) -> u8 {
+        match self {
+            Self::Gentle => 0,
+            Self::Normal => 1,
+            Self::Full => 2,
+        }
+    }
 }
 
 impl Default for AppConfig {
@@ -104,6 +144,7 @@ impl Default for AppConfig {
             anim: crate::anim::AnimSettings::default(),
             ui_font_size: default_ui_font_size(),
             duplicate_min_kb: 100,
+            preview_scan_speed: PreviewScanSpeed::Gentle,
             ignored_folder_names: vec![
                 "$Recycle.Bin".to_string(),
                 "System Volume Information".to_string(),

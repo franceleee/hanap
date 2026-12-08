@@ -18,6 +18,9 @@ pub struct AnimSettings {
     pub select_glow: bool,
     pub cascade: bool,
     pub ripple: bool,
+    /// Light that travels across an icon on hover. Off by default since 1.0.0 (Franz: too much).
+    /// Stored under a new key so configs saved before this change also start with it off.
+    #[serde(rename = "metal_sheen")]
     pub sheen: bool,
     pub drive_bars: bool,
 }
@@ -32,7 +35,7 @@ impl Default for AnimSettings {
             select_glow: true,
             cascade: true,
             ripple: true,
-            sheen: true,
+            sheen: false,
             drive_bars: true,
         }
     }

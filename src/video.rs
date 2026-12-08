@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::thread;
 
@@ -15,6 +15,24 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const IDLE_PRIORITY_CLASS: u32 = 0x0000_0040;
+#[cfg(windows)]
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+
+/// Preview scan speeds (same values as config::PreviewScanSpeed::as_u8).
+pub const SPEED_GENTLE: u8 = 0;
+pub const SPEED_NORMAL: u8 = 1;
+pub const SPEED_FULL: u8 = 2;
+
+/// Rest after each video so the batch never runs flat out.
+fn rest_after_video_ms(speed: u8) -> u64 {
+    match speed {
+        SPEED_GENTLE => 1500,
+        SPEED_NORMAL => 300,
+        _ => 0,
+    }
+}
 
 pub struct VideoProbeResult {
     pub duration_sec: Option<f64>,
@@ -47,13 +65,13 @@ pub fn check_ffmpeg_available(ffmpeg_dir: &str) -> (bool, bool) {
     let ffmpeg = resolve_tool(ffmpeg_dir, "ffmpeg");
     let ffprobe = resolve_tool(ffmpeg_dir, "ffprobe");
 
-    let has_ffmpeg = make_quiet_command(&ffmpeg)
+    let has_ffmpeg = make_quiet_command(&ffmpeg, SPEED_FULL)
         .arg("-version")
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
 
-    let has_ffprobe = make_quiet_command(&ffprobe)
+    let has_ffprobe = make_quiet_command(&ffprobe, SPEED_FULL)
         .arg("-version")
         .output()
         .map(|o| o.status.success())
@@ -62,19 +80,38 @@ pub fn check_ffmpeg_available(ffmpeg_dir: &str) -> (bool, bool) {
     (has_ffmpeg, has_ffprobe)
 }
 
-fn make_quiet_command(program: &Path) -> Command {
+/// ffmpeg/ffprobe with no console window. Slower speeds run them at a lower Windows priority,
+/// so anything you are doing gets the CPU first.
+fn make_quiet_command(program: &Path, speed: u8) -> Command {
     let mut cmd = Command::new(program);
     #[cfg(windows)]
     {
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        let priority = match speed {
+            SPEED_GENTLE => IDLE_PRIORITY_CLASS,
+            SPEED_NORMAL => BELOW_NORMAL_PRIORITY_CLASS,
+            _ => 0,
+        };
+        cmd.creation_flags(CREATE_NO_WINDOW | priority);
     }
+    #[cfg(not(windows))]
+    let _ = speed;
     cmd
+}
+
+/// Decoder thread cap for slower speeds (empty = ffmpeg decides).
+fn thread_args(speed: u8) -> Vec<&'static str> {
+    match speed {
+        SPEED_GENTLE => vec!["-threads", "1"],
+        SPEED_NORMAL => vec!["-threads", "2"],
+        _ => Vec::new(),
+    }
 }
 
 pub fn probe_and_thumbnail(
     video_path: &Path,
     thumbs_dir: &Path,
     ffmpeg_dir: &str,
+    speed: u8,
 ) -> VideoProbeResult {
     if !video_path.exists() {
         return VideoProbeResult {
@@ -100,7 +137,7 @@ pub fn probe_and_thumbnail(
     let mut bitrate_kbps: Option<i64> = None;
 
     // 1. Read duration, bitrate, resolution, codec, and FPS via ffprobe
-    if let Ok(output) = make_quiet_command(&ffprobe_bin)
+    if let Ok(output) = make_quiet_command(&ffprobe_bin, speed)
         .args([
             "-v",
             "error",
@@ -172,10 +209,10 @@ pub fn probe_and_thumbnail(
 
     let mut thumb_ok = thumb_file.exists();
     if !thumb_ok {
-        thumb_ok = extract_frame(&ffmpeg_bin, video_path, &thumb_file, seek_secs);
+        thumb_ok = extract_frame(&ffmpeg_bin, video_path, &thumb_file, seek_secs, speed);
         if !thumb_ok {
             // Fallback to first frame if seeking fails on a short/weird clip
-            thumb_ok = extract_frame(&ffmpeg_bin, video_path, &thumb_file, 0.0);
+            thumb_ok = extract_frame(&ffmpeg_bin, video_path, &thumb_file, 0.0, speed);
         }
     }
 
@@ -218,10 +255,18 @@ fn parse_fraction_fps(raw: &str) -> Option<f64> {
     None
 }
 
-fn extract_frame(ffmpeg_bin: &Path, video_path: &Path, out_jpg: &Path, seek_secs: f64) -> bool {
+fn extract_frame(
+    ffmpeg_bin: &Path,
+    video_path: &Path,
+    out_jpg: &Path,
+    seek_secs: f64,
+    speed: u8,
+) -> bool {
     let seek_arg = format!("{:.2}", seek_secs);
-    make_quiet_command(ffmpeg_bin)
-        .args(["-y", "-loglevel", "error", "-ss", &seek_arg, "-i"])
+    make_quiet_command(ffmpeg_bin, speed)
+        .args(["-y", "-loglevel", "error"])
+        .args(thread_args(speed))
+        .args(["-ss", &seek_arg, "-i"])
         .arg(video_path)
         .args([
             "-frames:v",
@@ -247,7 +292,7 @@ pub fn probe_single_video_in_background(
     tx: Sender<BgEvent>,
 ) {
     thread::spawn(move || {
-        let res = probe_and_thumbnail(Path::new(&video_path), &thumbs_dir, &ffmpeg_dir);
+        let res = probe_and_thumbnail(Path::new(&video_path), &thumbs_dir, &ffmpeg_dir, SPEED_FULL);
         if let Ok(db) = Database::open(&db_path) {
             let status = if res.ok { "ok" } else { "failed" };
             let _ = db.update_video_meta(
@@ -277,6 +322,7 @@ pub fn probe_pending_videos_in_background(
     ffmpeg_dir: String,
     cancel_flag: Arc<AtomicBool>,
     pause_flag: Arc<AtomicBool>,
+    speed: Arc<AtomicU8>,
     run_id: u64,
     tx: Sender<BgEvent>,
 ) {
@@ -319,7 +365,9 @@ pub fn probe_pending_videos_in_background(
                     break;
                 }
 
-                let res = probe_and_thumbnail(Path::new(&path), &thumbs_dir, &ffmpeg_dir);
+                // Speed is read per video, so changing it in Hanap applies right away.
+                let spd = speed.load(Ordering::Relaxed);
+                let res = probe_and_thumbnail(Path::new(&path), &thumbs_dir, &ffmpeg_dir, spd);
                 let status = if res.ok { "ok" } else { "failed" };
                 let _ = db.update_video_meta(
                     file_id,
@@ -340,6 +388,14 @@ pub fn probe_pending_videos_in_background(
                         processed,
                         remaining: remaining.max(0) as usize,
                     });
+                }
+
+                // Rest in short steps so Stop still reacts quickly.
+                let mut rest = rest_after_video_ms(speed.load(Ordering::Relaxed));
+                while rest > 0 && !cancel_flag.load(Ordering::Relaxed) {
+                    let step = rest.min(100);
+                    thread::sleep(std::time::Duration::from_millis(step));
+                    rest -= step;
                 }
             }
         }

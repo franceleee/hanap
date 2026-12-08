@@ -21,4 +21,6 @@ Notes for Claude agents working on Hanap. Shared rules for every AI are in Workf
 - ui_icons.rs: symbol buttons, crumb arrows, icon menus, text_menu.
 - art.rs, anim.rs, guide.rs, guide_text.rs: see above.
 - util.rs: registry integration (default file manager, Win+E key, right-click menu). reveal_in_folder passes `/select,"path"` via raw_arg: plain .arg() quoting breaks paths with spaces (Explorer falls back to Documents).
+- hanap.exe --select <file> opens a window at the file's folder with it selected (Duplicates' Show in Hanap).
+- Preview scan speed: config.preview_scan_speed, live via Arc<AtomicU8>; video.rs maps it to ffmpeg priority class, -threads and rest per video. Don't refresh the folder view on every scan tick (throttled to 20 s).
 - Long background jobs (duplicate scan, video preview scan) use fresh Arc<AtomicBool> pause/cancel flags per run; start button becomes Pause/Resume, Stop sits beside it and keeps finished work.
