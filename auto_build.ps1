@@ -53,7 +53,8 @@ function Remove-OldCopies {
     Get-ChildItem -LiteralPath $releaseDir -Filter 'hanap*.old.*' -File -ErrorAction SilentlyContinue | ForEach-Object {
         # Keep the newest exe copy as a fallback while hanap.exe is missing.
         if ($keep -and $_.FullName -eq $keep.FullName -and -not (Test-Path (Join-Path $releaseDir 'hanap.exe'))) { return }
-        try { Remove-Item -LiteralPath $_.FullName -Force } catch { Write-Log "[BUILD] Could not delete old copy $($_.Name) (Hanap may still be running it)." }
+        $old = $_
+        try { Remove-Item -LiteralPath $old.FullName -Force } catch { Write-Log "[BUILD] Could not delete old copy $($old.Name) (Hanap may still be running it)." }
     }
 }
 
@@ -65,6 +66,33 @@ function Move-RunningExecutables {
         Rename-Item -LiteralPath $file -NewName $leaf
         [void]$script:renamed.Add([pscustomobject]@{ Original = $file; Renamed = (Join-Path $releaseDir $leaf) })
         Write-Log "[BUILD] $name is in use (Hanap is running); moved it aside as $leaf."
+    }
+}
+
+# [Claude] Used when cargo could not replace hanap.exe at the very end of a build
+# (Hanap was opened during the build, or another program grabbed the file after the
+# in-use check). Renames hanap.exe/.pdb aside whether or not they test as in use,
+# retrying for ~10 s; Windows allows renaming a running exe. Throws a plain message
+# if the file stays locked.
+function Move-LockedExecutables {
+    foreach ($name in @('hanap.exe', 'hanap.pdb')) {
+        $file = Join-Path $releaseDir $name
+        if (-not (Test-Path -LiteralPath $file)) { continue }
+        $leaf = "$name.old.$(Get-Random)"
+        $moved = $false
+        for ($try = 1; $try -le 10 -and -not $moved; $try++) {
+            try {
+                Rename-Item -LiteralPath $file -NewName $leaf -ErrorAction Stop
+                $moved = $true
+            } catch {
+                Start-Sleep -Seconds 1
+            }
+        }
+        if (-not $moved) {
+            throw "$name is locked by another program and could not be moved aside. Close every Hanap window, then run build.bat."
+        }
+        [void]$script:renamed.Add([pscustomobject]@{ Original = $file; Renamed = (Join-Path $releaseDir $leaf) })
+        Write-Log "[BUILD] $name was locked at the last build step; moved it aside as $leaf."
     }
 }
 
@@ -123,9 +151,19 @@ function Invoke-HanapBuild([string]$reason) {
         Move-RunningExecutables
         # stderr is merged inside cmd.exe so compiler messages are not
         # PowerShell errors; every line goes to the log too.
+        $cargoOut = New-Object System.Collections.ArrayList
         & $env:ComSpec /d /c 'cargo build --release 2>&1' |
-            ForEach-Object { Add-Content -Path $buildLog -Value "$_"; Write-Host "$_" }
+            ForEach-Object { [void]$cargoOut.Add("$_"); Add-Content -Path $buildLog -Value "$_"; Write-Host "$_" }
         $exitCode = $LASTEXITCODE
+        # [Claude] The in-use check passed but cargo still could not replace the exe
+        # (e.g. Hanap was opened mid-build). Move it aside and finish: only the link step reruns.
+        if ($exitCode -ne 0 -and ($cargoOut -match 'failed to remove file .*hanap\.(exe|pdb)')) {
+            Write-Log '[BUILD] Retrying: hanap.exe was in use when cargo tried to replace it.'
+            Move-LockedExecutables
+            & $env:ComSpec /d /c 'cargo build --release 2>&1' |
+                ForEach-Object { Add-Content -Path $buildLog -Value "$_"; Write-Host "$_" }
+            $exitCode = $LASTEXITCODE
+        }
     } catch {
         Write-Log "[BUILD] $($_.Exception.Message)"
         $exitCode = 1
