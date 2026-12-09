@@ -24,6 +24,17 @@ mod win_fs;
 use app::HanapApp;
 
 fn main() -> eframe::Result<()> {
+    // Keep Hanap responsive when another program (e.g. a 6-core Phloem job) saturates the CPU.
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS,
+        };
+        if let Err(e) = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) {
+            eprintln!("Hanap: could not raise its own priority: {e}");
+        }
+    }
+
     // Optional folder/drive argument passed from Windows Explorer's "Open in Hanap" right-click menu.
     // "--select <file>" (used by Duplicates' Show in Hanap) opens a new window at the file's
     // folder with that file selected.

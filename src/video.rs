@@ -13,6 +13,10 @@ use crate::models::BgEvent;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+/// Set once NVIDIA hardware decoding has failed where plain CPU decoding worked (no CUDA in this
+/// ffmpeg build, no NVIDIA GPU, or an unsupported codec), so later videos skip the GPU attempt.
+static GPU_DECODE_FAILED: AtomicBool = AtomicBool::new(false);
+
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
@@ -209,10 +213,19 @@ pub fn probe_and_thumbnail(
 
     let mut thumb_ok = thumb_file.exists();
     if !thumb_ok {
-        thumb_ok = extract_frame(&ffmpeg_bin, video_path, &thumb_file, seek_secs, speed);
+        // Try the GPU (NVDEC) first so the CPU stays free; fall back to the CPU if it cannot.
+        if !GPU_DECODE_FAILED.load(Ordering::Relaxed) {
+            thumb_ok = extract_frame(&ffmpeg_bin, video_path, &thumb_file, seek_secs, speed, true);
+        }
+        if !thumb_ok {
+            thumb_ok = extract_frame(&ffmpeg_bin, video_path, &thumb_file, seek_secs, speed, false);
+            if thumb_ok {
+                GPU_DECODE_FAILED.store(true, Ordering::Relaxed);
+            }
+        }
         if !thumb_ok {
             // Fallback to first frame if seeking fails on a short/weird clip
-            thumb_ok = extract_frame(&ffmpeg_bin, video_path, &thumb_file, 0.0, speed);
+            thumb_ok = extract_frame(&ffmpeg_bin, video_path, &thumb_file, 0.0, speed, false);
         }
     }
 
@@ -261,12 +274,16 @@ fn extract_frame(
     out_jpg: &Path,
     seek_secs: f64,
     speed: u8,
+    gpu: bool,
 ) -> bool {
     let seek_arg = format!("{:.2}", seek_secs);
-    make_quiet_command(ffmpeg_bin, speed)
-        .args(["-y", "-loglevel", "error"])
-        .args(thread_args(speed))
-        .args(["-ss", &seek_arg, "-i"])
+    let mut cmd = make_quiet_command(ffmpeg_bin, speed);
+    cmd.args(["-y", "-loglevel", "error"]).args(thread_args(speed));
+    if gpu {
+        // Decode on the NVIDIA GPU; frames come back to system memory for the scale/JPEG step.
+        cmd.args(["-hwaccel", "cuda"]);
+    }
+    cmd.args(["-ss", &seek_arg, "-i"])
         .arg(video_path)
         .args([
             "-frames:v",
