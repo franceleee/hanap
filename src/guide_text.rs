@@ -80,8 +80,8 @@ pub const ENTRIES: &[Entry] = &[
         section: "Left panel",
         title: "Preview",
         short: "Shows the selected item: a picture, a video frame, or drive details, with action buttons under it.",
-        long: "With one item selected you see its preview, size, dates and folder, plus symbol buttons for Open, Show in Windows Explorer, Rename, Properties, Open in new tab, Refresh preview frame (videos) and Move to Recycle Bin. With several items selected it shows a summary with Copy, Cut and Recycle Bin. On This PC, selecting a drive shows its space and an Open drive button.",
-        aka: &["preview pane", "details", "thumbnail", "alt+p"],
+        long: "With one item selected you see its preview, size, dates and folder, plus symbol buttons for Open, Show in Windows Explorer, Rename, Properties, Open in new tab, Refresh preview frame (videos) and Move to Recycle Bin. With several items selected it shows a summary with Copy, Cut and Recycle Bin. On This PC, selecting a drive shows its space and an Open drive button.\n\nFolder sizes: a selected folder shows its size and how many files and folders are inside, and a multi-selection total includes folder contents. On normal drives Hanap counts from the disk once the folder has stayed selected for half a second; hidden files count, links and junctions are not followed, and the result is kept until you press F5, change files in Hanap or finish a drive scan. On Archive drives selecting a folder never reads the drive for its size: it comes from the saved list, with the date it was last checked, and ignored folders are left out. The Refresh symbol checks the folder dates and re-reads only folders that changed; a file that grew or shrank without being added, removed or renamed can be missed, so use Scan Now in Drives & Settings for a full recheck. Selecting something else stops a count or check.",
+        aka: &["preview pane", "details", "thumbnail", "alt+p", "folder size", "size of folder", "archive size"],
     },
     Entry {
         key: "quick_access",

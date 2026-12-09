@@ -3,8 +3,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use rusqlite::types::ValueRef;
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 
+use crate::foldersize::Totals;
 use crate::models::{
     ColumnId, DriveConfig, DriveStats, FileRecord, SearchQuery, SortOrder, SqlQueryResult,
 };
@@ -13,6 +14,21 @@ const SCHEMA_SQL: &str = include_str!("../sql/01_schema.sql");
 
 pub struct Database {
     conn: Connection,
+}
+
+/// One saved entry directly inside a folder.
+pub struct SavedChild {
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: i64,
+    pub modified_ts: i64,
+}
+
+fn parent_string(path: &str) -> String {
+    Path::new(path)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default()
 }
 
 impl Database {
@@ -222,6 +238,126 @@ impl Database {
     pub fn delete_by_path(&self, path: &str) -> Result<(), String> {
         self.conn
             .execute("DELETE FROM files WHERE path = ?1", params![path])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Adds up the saved list by walking folder -> children, so entries left behind under a
+    /// removed folder are not counted. Also returns when the folder was last checked.
+    pub fn saved_folder_totals(&self, folder: &str) -> Result<(Totals, i64), String> {
+        let totals = self
+            .conn
+            .query_row(
+                "WITH RECURSIVE t(path, is_dir, size_bytes) AS (
+                     SELECT path, is_dir, size_bytes FROM files WHERE parent_dir = ?1 COLLATE NOCASE
+                     UNION ALL
+                     SELECT f.path, f.is_dir, f.size_bytes
+                     FROM t CROSS JOIN files f ON f.parent_dir = t.path COLLATE NOCASE
+                     WHERE t.is_dir = 1
+                 )
+                 SELECT COALESCE(SUM(CASE WHEN is_dir = 0 THEN size_bytes ELSE 0 END), 0),
+                        COALESCE(SUM(is_dir = 0), 0),
+                        COALESCE(SUM(is_dir = 1), 0)
+                 FROM t",
+                params![folder],
+                |r| {
+                    Ok(Totals {
+                        bytes: r.get::<_, i64>(0)?.max(0) as u64,
+                        files: r.get::<_, i64>(1)? as u64,
+                        folders: r.get::<_, i64>(2)? as u64,
+                        skipped: 0,
+                    })
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        let checked = self.folder_column(folder, "indexed_ts")?.unwrap_or(0);
+        Ok((totals, checked))
+    }
+
+    /// `column` is always one of this file's own literals.
+    fn folder_column(&self, folder: &str, column: &str) -> Result<Option<i64>, String> {
+        self.conn
+            .query_row(
+                &format!(
+                    "SELECT {} FROM files
+                     WHERE parent_dir = ?1 COLLATE NOCASE AND path = ?2 COLLATE NOCASE LIMIT 1",
+                    column
+                ),
+                params![parent_string(folder), folder],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn has_folder_row(&self, folder: &str) -> Result<bool, String> {
+        Ok(self.folder_column(folder, "id")?.is_some())
+    }
+
+    pub fn folder_mtime(&self, folder: &str) -> Result<Option<i64>, String> {
+        self.folder_column(folder, "modified_ts")
+    }
+
+    pub fn set_folder_mtime(&self, folder: &str, modified_ts: i64) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE files SET modified_ts = ?3
+                 WHERE parent_dir = ?1 COLLATE NOCASE AND path = ?2 COLLATE NOCASE",
+                params![parent_string(folder), folder, modified_ts],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn mark_folders_checked(&mut self, folders: &[String], ts: i64) -> Result<(), String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        for folder in folders {
+            tx.execute(
+                "UPDATE files SET indexed_ts = ?3
+                 WHERE parent_dir = ?1 COLLATE NOCASE AND path = ?2 COLLATE NOCASE",
+                params![parent_string(folder), folder, ts],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    pub fn saved_children(&self, folder: &str) -> Result<Vec<SavedChild>, String> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT path, is_dir, size_bytes, modified_ts FROM files
+                 WHERE parent_dir = ?1 COLLATE NOCASE",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![folder], |r| {
+                Ok(SavedChild {
+                    path: r.get(0)?,
+                    is_dir: r.get::<_, i64>(1)? != 0,
+                    size_bytes: r.get(2)?,
+                    modified_ts: r.get(3)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+    }
+
+    /// Removes an entry and everything under it from the saved list (never from disk).
+    pub fn delete_saved_tree(&self, path: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "DELETE FROM files WHERE path = ?1 OR id IN (
+                     WITH RECURSIVE t(id, path) AS (
+                         SELECT id, path FROM files WHERE parent_dir = ?1 COLLATE NOCASE
+                         UNION ALL
+                         SELECT f.id, f.path
+                         FROM t CROSS JOIN files f ON f.parent_dir = t.path COLLATE NOCASE
+                     )
+                     SELECT id FROM t
+                 )",
+                params![path],
+            )
             .map_err(|e| e.to_string())?;
         Ok(())
     }

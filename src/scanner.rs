@@ -110,6 +110,14 @@ pub fn build_index_tuple(
     indexed_ts: i64,
 ) -> Option<(String, String, String, String, String, String, bool, i64, i64, i64, i64)> {
     let meta = std::fs::metadata(path).ok()?;
+    Some(index_tuple_from_meta(path, &meta, indexed_ts))
+}
+
+pub fn index_tuple_from_meta(
+    path: &Path,
+    meta: &std::fs::Metadata,
+    indexed_ts: i64,
+) -> (String, String, String, String, String, String, bool, i64, i64, i64, i64) {
     let is_dir = meta.is_dir();
     let size_bytes = if is_dir { 0 } else { meta.len() as i64 };
     let modified_ts = meta
@@ -144,7 +152,7 @@ pub fn build_index_tuple(
     };
     let category = classify_extension(&ext, is_dir).to_string();
 
-    Some((
+    (
         full_path,
         name,
         parent_dir,
@@ -156,7 +164,7 @@ pub fn build_index_tuple(
         modified_ts,
         created_ts,
         indexed_ts,
-    ))
+    )
 }
 
 /// Starts a lightweight live filesystem watcher on active (non-archive) drives.
@@ -246,7 +254,7 @@ pub fn start_live_watcher(
     Some(watcher)
 }
 
-fn is_path_ignored(path: &Path, ignored_lower: &HashSet<String>) -> bool {
+pub fn is_path_ignored(path: &Path, ignored_lower: &HashSet<String>) -> bool {
     for comp in path.components() {
         let s = comp.as_os_str().to_string_lossy().to_ascii_lowercase();
         if ignored_lower.contains(&s) {

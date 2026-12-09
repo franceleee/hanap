@@ -11,6 +11,7 @@ use notify::RecommendedWatcher;
 use walkdir::WalkDir;
 
 use crate::config::{AppConfig, PreviewScanSpeed};
+use crate::foldersize::{is_archive_path, FolderSizes, Report, Totals, Wanted};
 use crate::db::{
     map_kind_filter, parse_date_range, parse_size_condition, tokenize_search_text, Database,
 };
@@ -313,6 +314,7 @@ pub struct HanapApp {
     transfer_cancel: Arc<AtomicBool>,
     confirm_perm_delete: Option<Vec<String>>,
     text_preview_cache: Option<(String, String, bool)>,
+    folder_sizes: FolderSizes,
 
     // Duplicates state
     duplicate_groups: Vec<DuplicateGroup>,
@@ -461,6 +463,7 @@ impl HanapApp {
             transfer_cancel: Arc::new(AtomicBool::new(false)),
             confirm_perm_delete: None,
             text_preview_cache: None,
+            folder_sizes: FolderSizes::default(),
             duplicate_groups: Vec::new(),
             selected_dup_group: None,
             dup_scanning: false,
@@ -828,6 +831,7 @@ impl HanapApp {
                         "Finished scanning {}: {} items ({} stale entries cleaned).",
                         drive, total_indexed, removed
                     );
+                    self.folder_sizes.invalidate();
                     need_refresh = true;
                     need_stats = true;
                 }
@@ -951,6 +955,7 @@ impl HanapApp {
                 }
                 BgEvent::FileOpFinished { message, dest_dir } => {
                     self.status_line = message;
+                    self.folder_sizes.invalidate();
                     if self.clipboard_is_cut {
                         self.clipboard_paths.clear();
                         self.clipboard_is_cut = false;
@@ -970,6 +975,7 @@ impl HanapApp {
                 } => {
                     self.active_transfer = None;
                     self.status_line = message;
+                    self.folder_sizes.invalidate();
                     if !moved_pairs.is_empty() {
                         self.undo_stack.push(UndoOp::Move { pairs: moved_pairs });
                         self.redo_stack.clear();
@@ -1195,6 +1201,7 @@ impl HanapApp {
             }
         }
         if trashed > 0 {
+            self.folder_sizes.invalidate();
             self.status_line = if let Some(err) = last_err {
                 format!("Moved {} item(s) to Recycle Bin (warning: {})", trashed, err)
             } else {
@@ -1233,6 +1240,7 @@ impl HanapApp {
             }
         }
         if deleted > 0 {
+            self.folder_sizes.invalidate();
             self.status_line = format!("Permanently deleted {} item(s).", deleted);
             self.refresh_stats();
             self.mark_all_tabs_dirty();
@@ -1561,6 +1569,7 @@ impl HanapApp {
                 if let Some(ref mut db) = self.db {
                     let _ = db.rename_path(old_path, &new_path, &final_name, &new_ext, &new_cat);
                 }
+                self.folder_sizes.invalidate();
                 if let Some(parent) = parent_of_path(old_path) {
                     self.invalidate_tree_cache_for(&parent);
                 }
@@ -1799,6 +1808,7 @@ impl eframe::App for HanapApp {
             {
                 self.system_drives = list_system_drives();
                 self.tree_children_cache.clear();
+                self.folder_sizes.invalidate();
                 self.refresh_active_tab();
                 self.status_line = "Refreshed.".to_string();
             }
@@ -2181,6 +2191,10 @@ impl eframe::App for HanapApp {
         }
         if self.confirm_perm_delete.is_some() {
             self.ui_confirm_permanent_delete_modal(ctx);
+        }
+
+        if let Some(note) = self.folder_sizes.end_frame() {
+            self.status_line = note;
         }
     }
 }
@@ -3275,6 +3289,7 @@ impl HanapApp {
         if do_refresh {
             self.system_drives = list_system_drives();
             self.tree_children_cache.clear();
+            self.folder_sizes.invalidate();
             self.refresh_active_tab();
         }
         if let Some(loc) = nav_crumb {
@@ -4233,6 +4248,7 @@ impl HanapApp {
         if do_refresh {
             self.system_drives = list_system_drives();
             self.tree_children_cache.clear();
+            self.folder_sizes.invalidate();
             self.refresh_active_tab();
         }
         if let Some(dir) = do_paste {
@@ -5817,7 +5833,53 @@ impl HanapApp {
         attach_item_context_menu(&card_resp, rec, selected_snapshot, pinned_snapshot, actions);
     }
 
+    /// Selected folders that need a size. Items inside another selected folder are left out,
+    /// so nothing is counted twice.
+    fn size_targets(&self, selected: &[FileRecord]) -> (Vec<Wanted>, i64) {
+        let folders: HashSet<String> = selected
+            .iter()
+            .filter(|r| r.is_dir)
+            .map(|r| r.path.to_lowercase())
+            .collect();
+        let nested = |path: &str| {
+            Path::new(&path.to_lowercase())
+                .ancestors()
+                .skip(1)
+                .any(|a| folders.contains(a.to_string_lossy().as_ref()))
+        };
+        let mut wanted = Vec::new();
+        let mut file_bytes = 0i64;
+        for r in selected.iter().filter(|r| !nested(&r.path)) {
+            if r.is_dir {
+                wanted.push(Wanted {
+                    path: r.path.clone(),
+                    archive: is_archive_path(&self.config.drives, &r.path),
+                });
+            } else {
+                file_bytes += r.size_bytes;
+            }
+        }
+        (wanted, file_bytes)
+    }
+
     fn ui_preview_pane(&mut self, ctx: &Context, ui: &mut egui::Ui) {
+        let tab = &self.search_tabs[self.active_search_tab];
+        let on_this_pc = tab.location == TabLocation::ThisPc && !tab.is_searching();
+        let (wanted, selected_file_bytes) = if on_this_pc {
+            (Vec::new(), 0)
+        } else {
+            self.size_targets(&self.selected_records())
+        };
+        if let Some(note) = self.folder_sizes.update(
+            wanted.clone(),
+            &self.config.db_path(),
+            &self.config.ignored_folder_names,
+        ) {
+            self.status_line = note;
+        }
+        if self.folder_sizes.needs_repaint() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
 
         // If on This PC and a drive or known folder is selected, preview its details
         let tab = &self.search_tabs[self.active_search_tab];
@@ -5882,11 +5944,6 @@ impl HanapApp {
         }
 
         if selected_recs.len() > 1 {
-            let total_size: i64 = selected_recs
-                .iter()
-                .filter(|r| !r.is_dir)
-                .map(|r| r.size_bytes)
-                .sum();
             let folder_count = selected_recs.iter().filter(|r| r.is_dir).count();
             let file_count = selected_recs.len() - folder_count;
 
@@ -5896,7 +5953,7 @@ impl HanapApp {
                 "{} file(s), {} folder(s)",
                 file_count, folder_count
             ));
-            ui.label(format!("Total size: {}", format_bytes(total_size)));
+            ui_total_size(ui, &self.folder_sizes, &wanted, selected_file_bytes);
             ui.add_space(10.0);
 
             let paths: Vec<String> = selected_recs.iter().map(|r| r.path.clone()).collect();
@@ -5910,6 +5967,12 @@ impl HanapApp {
                 }
                 if crate::ui_icons::button(ui, crate::ui_icons::Icon::Delete, "Move to Recycle Bin (Del)", true).clicked() {
                     actions.push(ItemAction::Trash(paths));
+                }
+                let can_refresh = !wanted.is_empty() && !self.folder_sizes.is_refreshing();
+                let tip = size_refresh_tip(&wanted);
+                if crate::ui_icons::button(ui, crate::ui_icons::Icon::Refresh, tip, can_refresh).clicked() {
+                    self.folder_sizes.refresh_selection();
+                    ctx.request_repaint();
                 }
             });
             if !actions.is_empty() {
@@ -6037,6 +6100,8 @@ impl HanapApp {
                     ui.label(RichText::new("Size:").strong());
                     ui.label(format_bytes(rec.size_bytes));
                     ui.end_row();
+                } else if let Some(folder) = wanted.first() {
+                    ui_folder_size_rows(ui, &self.folder_sizes, folder);
                 }
 
                 if rec.category == "video" {
@@ -6060,6 +6125,10 @@ impl HanapApp {
                 ui.end_row();
             });
 
+        if let Some(folder) = wanted.first().filter(|_| rec.is_dir) {
+            ui_folder_size_notes(ui, &self.folder_sizes, folder);
+        }
+
         ui.add_space(6.0);
         ui.label(RichText::new("Folder:").strong());
         ui.label(RichText::new(&rec.parent_dir).small().color(Color32::LIGHT_GRAY));
@@ -6082,6 +6151,12 @@ impl HanapApp {
             if rec.is_dir {
                 if crate::ui_icons::button(ui, crate::ui_icons::Icon::NewTab, "Open in new tab", true).clicked() {
                     actions.push(ItemAction::OpenFolderInNewTab(rec.path.clone()));
+                }
+                let can_refresh = !self.folder_sizes.is_refreshing();
+                let tip = size_refresh_tip(&wanted);
+                if crate::ui_icons::button(ui, crate::ui_icons::Icon::Refresh, tip, can_refresh).clicked() {
+                    self.folder_sizes.refresh_selection();
+                    ctx.request_repaint();
                 }
             } else if crate::ui_icons::button(ui, crate::ui_icons::Icon::NewTab, "Open its folder in a new tab", true).clicked() {
                 actions.push(ItemAction::OpenFolderInNewTab(rec.parent_dir.clone()));
@@ -7919,5 +7994,131 @@ fn truncate_str(s: &str, max_chars: usize) -> String {
         let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
         out.push('…');
         out
+    }
+}
+
+fn size_refresh_tip(wanted: &[Wanted]) -> &'static str {
+    if wanted.iter().any(|w| w.archive) {
+        "Check archive folder for changes (reads the drive)"
+    } else {
+        "Recount folder size"
+    }
+}
+
+fn counts_text(t: Totals) -> String {
+    format!("{} file(s), {} folder(s)", t.files, t.folders)
+}
+
+fn size_note(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).small().color(theme::TEXT_MUTED));
+}
+
+/// Size, Contains and Checked rows inside the Preview's details grid.
+fn ui_folder_size_rows(ui: &mut egui::Ui, sizes: &FolderSizes, folder: &Wanted) {
+    let report = sizes.report(folder);
+    let totals = report.and_then(|r| r.totals()).or_else(|| sizes.partial(folder));
+    let size = match report {
+        Some(Report::Live(t)) => format_bytes(t.bytes as i64),
+        Some(Report::Saved { totals, .. }) => format!("{} (saved)", format_bytes(totals.bytes as i64)),
+        Some(Report::NothingSaved) => "Nothing saved".to_string(),
+        Some(Report::Ignored) => "Not counted".to_string(),
+        Some(Report::Link) => "Link".to_string(),
+        Some(Report::Failed(_)) => "Unavailable".to_string(),
+        None => match sizes.partial(folder) {
+            Some(t) => format!("Calculating… {}", format_bytes(t.bytes as i64)),
+            None => "Calculating…".to_string(),
+        },
+    };
+    ui.label(RichText::new("Size:").strong());
+    ui.label(size);
+    ui.end_row();
+
+    if let Some(t) = totals {
+        ui.label(RichText::new("Contains:").strong());
+        ui.label(counts_text(t));
+        ui.end_row();
+    }
+    if folder.archive {
+        let checked = match report {
+            _ if sizes.is_refreshing() => "Checking…".to_string(),
+            Some(Report::Saved { checked_ts, .. }) => format_timestamp(*checked_ts),
+            _ => "—".to_string(),
+        };
+        ui.label(RichText::new("Checked:").strong());
+        ui.label(checked);
+        ui.end_row();
+    }
+}
+
+/// Plain-words explanation under the grid when the size needs one.
+fn ui_folder_size_notes(ui: &mut egui::Ui, sizes: &FolderSizes, folder: &Wanted) {
+    match sizes.report(folder) {
+        Some(Report::Saved { .. }) => size_note(
+            ui,
+            "Archive drive: size from the saved list. Ignored folders are left out.",
+        ),
+        Some(Report::NothingSaved) => size_note(
+            ui,
+            "The saved list has nothing inside this folder. Refresh to check the drive.",
+        ),
+        Some(Report::Ignored) => size_note(ui, "This folder is on the ignored list, so scans leave it out."),
+        Some(Report::Link) => size_note(ui, "Links and junctions are not followed."),
+        Some(Report::Failed(e)) => size_note(ui, e),
+        Some(Report::Live(t)) if t.skipped > 0 => size_note(
+            ui,
+            &format!("Incomplete: {} item(s) could not be read.", t.skipped),
+        ),
+        _ => {}
+    }
+}
+
+/// "Total size" for a multi-selection: selected files plus everything inside selected folders.
+fn ui_total_size(ui: &mut egui::Ui, sizes: &FolderSizes, folders: &[Wanted], file_bytes: i64) {
+    let mut bytes = file_bytes.max(0) as u64;
+    let (mut pending, mut missing, mut skipped, mut saved) = (0, 0, 0, 0);
+    let mut oldest: Option<i64> = None;
+    for folder in folders {
+        match sizes.report(folder) {
+            Some(Report::Live(t)) => {
+                bytes += t.bytes;
+                skipped += t.skipped;
+            }
+            Some(Report::Saved { totals, checked_ts }) => {
+                bytes += totals.bytes;
+                saved += 1;
+                oldest = Some(oldest.map_or(*checked_ts, |o| o.min(*checked_ts)));
+            }
+            Some(Report::Link) => {}
+            Some(_) => missing += 1,
+            None => {
+                pending += 1;
+                bytes += sizes.partial(folder).map(|t| t.bytes).unwrap_or(0);
+            }
+        }
+    }
+    let total = format_bytes(bytes as i64);
+    if pending > 0 {
+        ui.label(format!("Total size: calculating… {}", total));
+    } else {
+        ui.label(format!("Total size: {}", total));
+    }
+    if saved > 0 {
+        size_note(
+            ui,
+            &format!(
+                "{} archive folder(s) from the saved list, oldest check {}. Ignored folders are left out.",
+                saved,
+                format_timestamp(oldest.unwrap_or(0))
+            ),
+        );
+    }
+    if sizes.is_refreshing() {
+        size_note(ui, "Checking archive folders…");
+    }
+    if missing > 0 {
+        size_note(ui, &format!("Incomplete: {} folder(s) have no size.", missing));
+    }
+    if skipped > 0 {
+        size_note(ui, &format!("Incomplete: {} item(s) could not be read.", skipped));
     }
 }

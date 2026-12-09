@@ -7,6 +7,7 @@ mod config;
 mod db;
 mod duplicates;
 mod flourish;
+mod foldersize;
 mod guide;
 mod guide_text;
 mod models;
