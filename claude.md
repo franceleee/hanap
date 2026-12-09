@@ -4,11 +4,11 @@ Notes for Claude agents working on Hanap. Shared rules for every AI are in Workf
 
 ## Rules
 - Work only in your own clone. Never edit Franz's local checkout.
-- Push only to the branch Franz names (1.0.0 for this release). Never force-push.
+- Push only to the branch Franz names (the next number after the newest branch). Never force-push.
 - Start every commit message with [Claude].
 - Read GUIDE.md / src/guide_text.rs before changing behaviour, and update the guide text when behaviour changes (cargo test regenerates GUIDE.md).
 
-## Design rules (1.0.0)
+## Design rules
 - Sharp corners everywhere (theme.rs uses Rounding::ZERO; do not add rounded rects).
 - No word buttons in browsing UI: use ui_icons::button with a hover tooltip naming the action and shortcut.
 - Disabled buttons dim but never move or disappear.

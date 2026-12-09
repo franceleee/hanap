@@ -1,4 +1,4 @@
-# Hanap 1.0.0 Guide
+# Hanap 1.0.5 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 

@@ -1,6 +1,6 @@
 [package]
 name = "hanap"
-version = "1.0.0"
+version = "1.0.5"
 edition = "2021"
 description = "Fast Windows file & video search with SQLite, single-frame previews, duplicate finder, and SQL learning playground"
 

@@ -28,7 +28,7 @@ pub fn show(ui: &mut Ui) {
                 .desired_width(360.0),
         );
         crate::ui_icons::text_menu(&r, &mut q);
-        ui.label(RichText::new(format!("Hanap {}", env!("CARGO_PKG_VERSION"))).small().color(theme::TEXT_MUTED));
+        ui.label(RichText::new(format!("Hanap {} (build {})", env!("CARGO_PKG_VERSION"), env!("HANAP_BUILD"))).small().color(theme::TEXT_MUTED));
     });
     ui.separator();
 

@@ -62,7 +62,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
-            .with_title("Hanap")
+            .with_title(concat!("Hanap ", env!("CARGO_PKG_VERSION")))
             .with_inner_size([1380.0, 860.0])
             .with_min_inner_size([960.0, 600.0]),
         ..Default::default()

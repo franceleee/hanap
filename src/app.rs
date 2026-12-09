@@ -2098,7 +2098,7 @@ impl eframe::App for HanapApp {
         // Window title follows the folder being browsed.
         {
             let (n, p) = self.header_location();
-            let title = if p.is_empty() { format!("{} - Hanap", n) } else { format!("{} - Hanap", p) };
+            let title = if p.is_empty() { format!("{} - Hanap {}", n, env!("CARGO_PKG_VERSION")) } else { format!("{} - Hanap {}", p, env!("CARGO_PKG_VERSION")) };
             let id = egui::Id::new("hanap_last_title");
             let last: Option<String> = ctx.data(|d| d.get_temp(id));
             if last.as_deref() != Some(title.as_str()) {
