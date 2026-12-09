@@ -3,6 +3,7 @@
 Shared record for every AI that touches this code. Add a dated line per change set, newest first.
 
 ## Log
+- 2026-12-08 [Claude] 1.0.4: copy and paste. Ctrl+C/X/V and Shift+Del in Seeker now work (egui-winit swallows those key presses); cut/copy interoperates with Explorer; Paste follows the Windows clipboard; pasting onto itself can no longer Replace-delete the source; right-click Copy on displayed text. Open audit: HANDOFF.md.
 - 2026-12-08 [Claude] 1.0.3: app icon is the generic steel folder, redrawn cleanly per size (assets/hanap.ico, 16 to 256 px, embedded by build.rs with winresource; assets/app_icon.png for the window).
 - 2026-12-08 [Claude] 1.0.2: clicking the address bar copies the path; "More Windows options" in the right-click menus opens the Windows shell menu (shell_menu.rs, own thread, new `windows` dependency); Duplicates can exclude folders (config duplicate_excluded_folders).
 - 2026-12-08 [Claude] 1.0.1: folder sizes in the Preview (foldersize.rs). Normal drives counted from disk after a 0.5 s settle; Archive drives use the saved list and only a manual Refresh reads the drive, re-listing folders whose modified date changed. Multi-selection total now includes folder contents.

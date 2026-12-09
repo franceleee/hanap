@@ -43,6 +43,7 @@ use crate::win_fs::{
     normalize_windows_path, open_properties_dialog, open_terminal_here, open_with_dialog,
     parent_of_path, path_breadcrumbs, permanent_delete, read_directory_entries, read_text_preview,
     rename_entry, run_file_transfer_in_background, set_clipboard_files, watch_single_folder,
+    clear_clipboard, clipboard_prefers_move, clipboard_sequence,
     DriveInfo, KnownFolder,
 };
 
@@ -298,6 +299,12 @@ pub struct HanapApp {
     // File clipboard, inline rename, undo/redo, drag/marquee & modals
     clipboard_paths: Vec<String>,
     clipboard_is_cut: bool,
+    /// Ctrl+V detection (see track_paste_key).
+    plain_v_down: bool,
+    ctrl_seen_at: Option<Instant>,
+    paste_key_pressed: bool,
+    /// Clipboard counter at the last Ctrl+C / Ctrl+X, to confirm a text copy.
+    copy_check: Option<u32>,
     inline_rename: Option<(String, String)>,
     inline_rename_focus: bool,
     undo_stack: Vec<UndoOp>,
@@ -451,6 +458,10 @@ impl HanapApp {
             tree_children_cache: HashMap::new(),
             clipboard_paths: Vec::new(),
             clipboard_is_cut: false,
+            plain_v_down: false,
+            ctrl_seen_at: None,
+            paste_key_pressed: false,
+            copy_check: None,
             inline_rename: None,
             inline_rename_focus: false,
             undo_stack: Vec::new(),
@@ -978,10 +989,7 @@ impl HanapApp {
                 BgEvent::FileOpFinished { message, dest_dir } => {
                     self.status_line = message;
                     self.folder_sizes.invalidate();
-                    if self.clipboard_is_cut {
-                        self.clipboard_paths.clear();
-                        self.clipboard_is_cut = false;
-                    }
+                    self.finish_cut();
                     self.invalidate_tree_cache_for(&dest_dir);
                     self.system_drives = list_system_drives();
                     need_refresh = true;
@@ -1002,10 +1010,7 @@ impl HanapApp {
                         self.undo_stack.push(UndoOp::Move { pairs: moved_pairs });
                         self.redo_stack.clear();
                     }
-                    if self.clipboard_is_cut {
-                        self.clipboard_paths.clear();
-                        self.clipboard_is_cut = false;
-                    }
+                    self.finish_cut();
                     self.invalidate_tree_cache_for(&dest_dir);
                     self.system_drives = list_system_drives();
                     need_refresh = true;
@@ -1311,7 +1316,7 @@ impl HanapApp {
                             if ui.small_button("×").on_hover_text("Stop excluding").clicked() {
                                 remove = Some(i);
                             }
-                            ui.label(folder);
+                            crate::ui_icons::copy_menu(&ui.label(folder), &[("folder path", folder)]);
                         });
                     }
                 });
@@ -1327,6 +1332,79 @@ impl HanapApp {
                 folder
             );
             self.dup_exclusions_changed();
+        }
+    }
+
+    /// After a move, forget the cut files (and clear them from the clipboard, as Explorer does).
+    fn finish_cut(&mut self) {
+        if !self.clipboard_is_cut
+            || self.clipboard_paths.iter().any(|p| Path::new(p).exists())
+        {
+            return;
+        }
+        if get_clipboard_files() == self.clipboard_paths {
+            clear_clipboard();
+        }
+        self.clipboard_paths.clear();
+        self.clipboard_is_cut = false;
+    }
+
+    /// Ctrl+V never arrives as a key press (and with files on the clipboard nothing arrives at
+    /// all), only the V release does. A release with no ordinary V press before it is a paste.
+    fn track_paste_key(&mut self, ctx: &Context) {
+        let (command, v_events) = ctx.input(|i| {
+            let v: Vec<(bool, bool)> = i
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key { key: egui::Key::V, pressed, modifiers, .. } => {
+                        Some((*pressed, modifiers.command))
+                    }
+                    _ => None,
+                })
+                .collect();
+            (i.modifiers.command, v)
+        });
+        if command {
+            self.ctrl_seen_at = Some(Instant::now());
+        }
+        self.paste_key_pressed = false;
+        for (pressed, ctrl_on_event) in v_events {
+            if pressed {
+                self.plain_v_down = true;
+            } else {
+                // Ctrl may be let go a moment before V.
+                let ctrl_recent = ctrl_on_event
+                    || self
+                        .ctrl_seen_at
+                        .is_some_and(|t| t.elapsed() < Duration::from_millis(700));
+                self.paste_key_pressed |= !self.plain_v_down && ctrl_recent;
+                self.plain_v_down = false;
+            }
+        }
+    }
+
+    /// Says "Copied" when highlighted or typed text went to the clipboard.
+    fn confirm_text_copy(&mut self, ctx: &Context) {
+        if let Some(before) = self.copy_check.take() {
+            if clipboard_sequence() != before && get_clipboard_files().is_empty() {
+                self.status_line = "Copied text to clipboard.".to_string();
+                self.clipboard_paths.clear();
+                self.clipboard_is_cut = false;
+            }
+        }
+        let copying = ctx.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut))
+        });
+        if copying {
+            self.copy_check = Some(clipboard_sequence());
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        let note_id = crate::ui_icons::copied_note_id();
+        if let Some(note) = ctx.data_mut(|d| d.remove_temp::<String>(note_id)) {
+            self.status_line = note;
         }
     }
 
@@ -1529,35 +1607,39 @@ impl HanapApp {
                 }
                 ItemAction::CopyFiles(paths) => {
                     if !paths.is_empty() {
-                        set_clipboard_files(&paths);
+                        let result = set_clipboard_files(&paths, false);
                         self.clipboard_paths = paths;
                         self.clipboard_is_cut = false;
-                        self.status_line = format!(
-                            "Copied {} item(s) to clipboard.",
-                            self.clipboard_paths.len()
-                        );
+                        self.status_line = match result {
+                            Ok(()) => format!(
+                                "Copied {} item(s) to clipboard.",
+                                self.clipboard_paths.len()
+                            ),
+                            Err(e) => e,
+                        };
                     }
                 }
                 ItemAction::CutFiles(paths) => {
                     if !paths.is_empty() {
-                        set_clipboard_files(&paths);
+                        let result = set_clipboard_files(&paths, true);
                         self.clipboard_paths = paths;
-                        self.clipboard_is_cut = true;
-                        self.status_line = format!(
-                            "Cut {} item(s) — ready to move.",
-                            self.clipboard_paths.len()
-                        );
+                        self.clipboard_is_cut = result.is_ok();
+                        self.status_line = match result {
+                            Ok(()) => format!(
+                                "Cut {} item(s) — ready to move.",
+                                self.clipboard_paths.len()
+                            ),
+                            Err(e) => e,
+                        };
                     }
                 }
                 ItemAction::PasteInto(dest_dir) => {
-                    let mut sources = self.clipboard_paths.clone();
-                    let mut is_cut = self.clipboard_is_cut;
-                    if sources.is_empty() {
-                        let win_clip = get_clipboard_files();
-                        if !win_clip.is_empty() {
-                            sources = win_clip;
-                            is_cut = false;
-                        }
+                    // The Windows clipboard is the truth: it may have changed since Hanap's last copy.
+                    let sources = get_clipboard_files();
+                    let is_cut = clipboard_prefers_move();
+                    if is_cut {
+                        self.clipboard_paths = sources.clone();
+                        self.clipboard_is_cut = true;
                     }
                     if sources.is_empty() {
                         self.status_line = "Clipboard has no files to paste.".to_string();
@@ -1908,6 +1990,8 @@ impl HanapApp {
 impl eframe::App for HanapApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.process_bg_events(ctx);
+        self.track_paste_key(ctx);
+        self.confirm_text_copy(ctx);
 
         if self.search_tabs[self.active_search_tab].dirty {
             self.refresh_active_tab();
@@ -2034,14 +2118,19 @@ impl eframe::App for HanapApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let (hdr_name, hdr_path) = self.header_location();
-                    ui.label(theme::semibold(hdr_name.clone(), 18.0).color(theme::ACCENT))
+                    let name_resp = ui.label(theme::semibold(hdr_name.clone(), 18.0).color(theme::ACCENT));
+                    if !hdr_path.is_empty() {
+                        crate::ui_icons::copy_menu(&name_resp, &[("folder path", &hdr_path)]);
+                    }
+                    name_resp
                         .on_hover_text(if hdr_path.is_empty() { hdr_name.as_str() } else { hdr_path.as_str() });
                     if !hdr_path.is_empty() {
-                        ui.label(
+                        let path_resp = ui.label(
                             RichText::new(truncate_str(&hdr_path, 60))
                                 .small()
                                 .color(theme::TEXT_MUTED),
                         );
+                        crate::ui_icons::copy_menu(&path_resp, &[("folder path", &hdr_path)]);
                     }
                     ui.separator();
 
@@ -2137,11 +2226,12 @@ impl eframe::App for HanapApp {
                         ui.separator();
                     }
 
-                    ui.label(
+                    let status_resp = ui.label(
                         RichText::new(&self.status_line)
                             .small()
                             .color(theme::TEXT_SECONDARY),
                     );
+                    crate::ui_icons::copy_menu(&status_resp, &[("message", &self.status_line)]);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if self.active_tab == ActiveTab::Explorer {
@@ -2554,8 +2644,19 @@ impl HanapApp {
             return;
         }
 
-        let ctrl_v = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::V));
-        if ctrl_v {
+        // The UI library turns Ctrl+C / Ctrl+X (and Shift+Del) into Copy / Cut events and never
+        // reports the key press, so listen for those events instead of the keys.
+        let (copy_event, cut_event, shift, command) = ctx.input(|i| {
+            (
+                i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+                i.events.iter().any(|e| matches!(e, egui::Event::Cut)),
+                i.modifiers.shift,
+                i.modifiers.command,
+            )
+        });
+        let shift_del_event = cut_event && shift && !command;
+
+        if self.paste_key_pressed {
             if let Some(dir) = self.search_tabs[self.active_search_tab]
                 .current_folder()
                 .map(|s| s.to_string())
@@ -2565,16 +2666,14 @@ impl HanapApp {
             return;
         }
 
-        let ctrl_c = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::C));
-        let ctrl_x = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::X));
-        if ctrl_c {
+        if copy_event {
             let paths = self.selected_paths_ordered();
             if !paths.is_empty() {
                 self.handle_item_actions(ctx, vec![ItemAction::CopyFiles(paths)]);
             }
             return;
         }
-        if ctrl_x {
+        if cut_event && !shift_del_event {
             let paths = self.selected_paths_ordered();
             if !paths.is_empty() {
                 self.handle_item_actions(ctx, vec![ItemAction::CutFiles(paths)]);
@@ -2606,7 +2705,8 @@ impl HanapApp {
             return;
         }
 
-        let shift_del = ctx.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::Delete));
+        let shift_del = shift_del_event
+            || ctx.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::Delete));
         let plain_del = ctx.input(|i| !i.modifiers.shift && i.key_pressed(egui::Key::Delete));
         if shift_del {
             let paths = self.selected_paths_ordered();
@@ -3603,7 +3703,7 @@ impl HanapApp {
             });
         let has_selection = !selected_list.is_empty();
         let can_paste = in_folder.is_some()
-            && (!self.clipboard_paths.is_empty() || !get_clipboard_files().is_empty());
+            && !get_clipboard_files().is_empty();
 
         ui.horizontal_wrapped(|ui| {
             if crate::ui_icons::button(ui, crate::ui_icons::Icon::NewFolder, "Create new folder (Ctrl+Shift+N)", in_folder.is_some()).clicked()
@@ -4281,7 +4381,7 @@ impl HanapApp {
         let in_folder = self.search_tabs[self.active_search_tab]
             .current_folder()
             .map(|s| s.to_string());
-        let has_clip = !self.clipboard_paths.is_empty() || !get_clipboard_files().is_empty();
+        let has_clip = !get_clipboard_files().is_empty();
 
         let mut new_view: Option<ViewMode> = None;
         let mut toggle_checkboxes = false;
@@ -6077,7 +6177,7 @@ impl HanapApp {
                         .spacing([12.0, 4.0])
                         .show(ui, |ui| {
                             ui.label(RichText::new("Path:").strong());
-                            ui.label(&drv.root_path);
+                            crate::ui_icons::copy_menu(&ui.label(&drv.root_path), &[("path", &drv.root_path)]);
                             ui.end_row();
                             ui.label(RichText::new("Type:").strong());
                             ui.label(drv.kind.default_label());
@@ -6231,7 +6331,7 @@ impl HanapApp {
                             .id_salt(("text_preview_scroll", &rec.path))
                             .max_height(210.0)
                             .show(ui, |ui| {
-                                ui.add(
+                                let body = ui.add(
                                     egui::Label::new(
                                         RichText::new(&text)
                                             .monospace()
@@ -6240,6 +6340,7 @@ impl HanapApp {
                                     )
                                     .wrap(),
                                 );
+                                crate::ui_icons::copy_menu(&body, &[("shown text", &text)]);
                             });
                     });
                 if truncated {
@@ -6259,7 +6360,10 @@ impl HanapApp {
         }
 
         ui.add_space(8.0);
-        ui.label(RichText::new(&rec.name).strong().size(15.0));
+        crate::ui_icons::copy_menu(
+            &ui.label(RichText::new(&rec.name).strong().size(15.0)),
+            &[("name", &rec.name), ("full path", &rec.path)],
+        );
         ui.add_space(4.0);
 
         egui::Grid::new("preview_meta_grid")
@@ -6309,7 +6413,10 @@ impl HanapApp {
 
         ui.add_space(6.0);
         ui.label(RichText::new("Folder:").strong());
-        ui.label(RichText::new(&rec.parent_dir).small().color(Color32::LIGHT_GRAY));
+        crate::ui_icons::copy_menu(
+            &ui.label(RichText::new(&rec.parent_dir).small().color(Color32::LIGHT_GRAY)),
+            &[("folder path", &rec.parent_dir), ("full path", &rec.path)],
+        );
 
         ui.add_space(10.0);
         let mut actions: Vec<ItemAction> = Vec::new();
@@ -6919,7 +7026,9 @@ impl HanapApp {
                                     group.files.len(),
                                     format_bytes(group.wasted_bytes())
                                 );
-                                if ui.selectable_label(selected, label).clicked() {
+                                let resp = ui.selectable_label(selected, label);
+                                crate::ui_icons::copy_menu(&resp, &[("file name", first_name)]);
+                                if resp.clicked() {
                                     self.selected_dup_group = Some(idx);
                                 }
                             }
@@ -6972,6 +7081,7 @@ impl HanapApp {
             let mut trash_path: Option<String> = None;
             let mut show_in_hanap: Option<String> = None;
             let mut reveal_error: Option<String> = None;
+            let mut exclude_folder: Option<String> = None;
 
             ui.push_id("dup_copies_scroll", |ui| {
                 egui::ScrollArea::vertical()
@@ -6989,16 +7099,18 @@ impl HanapApp {
                                                 .strong()
                                                 .color(Color32::from_rgb(130, 215, 255)),
                                         );
-                                        ui.label(RichText::new(&file.name).strong());
+                                        let name_resp = ui.label(RichText::new(&file.name).strong());
+                                        dup_copy_menu(&name_resp, file, &mut exclude_folder);
                                         if file.duration_sec.is_some() {
                                             ui.label(format_duration(file.duration_sec));
                                         }
                                     });
-                                    ui.label(
+                                    let path_resp = ui.label(
                                         RichText::new(&file.path)
                                             .small()
                                             .color(Color32::LIGHT_GRAY),
                                     );
+                                    dup_copy_menu(&path_resp, file, &mut exclude_folder);
                                     ui.horizontal(|ui| {
                                         if ui.small_button("▶ Open").clicked() {
                                             if let Err(e) = open_file(&file.path) {
@@ -7045,6 +7157,9 @@ impl HanapApp {
             }
             if let Some(p) = show_in_hanap {
                 self.open_in_new_hanap_window(&p);
+            }
+            if let Some(folder) = exclude_folder {
+                self.exclude_from_duplicates(&folder);
             }
         });
     }
@@ -7152,7 +7267,11 @@ impl HanapApp {
 
                                     for row in &res.rows {
                                         for cell in row {
-                                            ui.label(cell);
+                                            let resp = ui.label(cell);
+                                            if resp.secondary_clicked() || resp.context_menu_opened() {
+                                                let line = row.join("\t");
+                                                crate::ui_icons::copy_menu(&resp, &[("cell", cell), ("row", &line)]);
+                                            }
                                         }
                                         ui.end_row();
                                     }
@@ -7228,7 +7347,7 @@ impl HanapApp {
                             ui.end_row();
 
                             for (idx, drv) in self.config.drives.iter_mut().enumerate() {
-                                ui.label(RichText::new(&drv.root_path).strong());
+                                crate::ui_icons::copy_menu(&ui.label(RichText::new(&drv.root_path).strong()), &[("path", &drv.root_path)]);
                                 ui.label(&drv.label);
                                 if ui.checkbox(&mut drv.is_archive, "").changed() {
                                     if drv.is_archive {
@@ -8185,6 +8304,27 @@ fn truncate_str(s: &str, max_chars: usize) -> String {
         out.push('…');
         out
     }
+}
+
+/// Right-click on a duplicate's name or path.
+fn dup_copy_menu(resp: &egui::Response, file: &FileRecord, exclude: &mut Option<String>) {
+    resp.context_menu(|ui| {
+        for (what, text) in [
+            ("path", &file.path),
+            ("folder path", &file.parent_dir),
+            ("file name", &file.name),
+        ] {
+            if ui.button(format!("Copy {}", what)).clicked() {
+                crate::ui_icons::copy_and_note(ui.ctx(), what, text.clone());
+                ui.close_menu();
+            }
+        }
+        ui.separator();
+        if ui.button("Exclude this folder from Duplicates").clicked() {
+            *exclude = Some(file.parent_dir.clone());
+            ui.close_menu();
+        }
+    });
 }
 
 fn size_refresh_tip(wanted: &[Wanted]) -> &'static str {

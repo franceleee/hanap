@@ -62,7 +62,7 @@ The bar shows the path as clickable pieces. The small arrow after each piece lis
 
 At the bottom of the right-click menu: opens the normal Windows menu, with items added by Google Drive and other programs.
 
-Right-click a file, folder or empty space inside a folder and choose More Windows options. The Windows menu opens at the mouse pointer. It is drawn by Windows, so it looks different from Hanap. If the selected items are in different folders (search results), it applies to the clicked item only. After using Cut in that menu, pasting inside Hanap copies instead of moving. Some Windows 11 items that exist only in its newer menu may be missing.
+Right-click a file, folder or empty space inside a folder and choose More Windows options. The Windows menu opens at the mouse pointer. It is drawn by Windows, so it looks different from Hanap. If the selected items are in different folders (search results), it applies to the clicked item only. Some Windows 11 items that exist only in its newer menu may be missing.
 
 *Also searched as: right click, context menu, google drive, send to, show more options*
 
@@ -196,7 +196,7 @@ Search words can be mixed with filters: ext:mp4, kind:video, kind:image, size:>1
 
 Finds files that are exactly the same, byte for byte. Nothing is deleted unless you choose it.
 
-The scan checks size first, then the start and end of each file, then a full BLAKE3 hash. While it runs, the Scan button turns into Pause (press again to Resume), with Stop next to it; Stop keeps the matches confirmed so far and the next scan continues from there. Each copy has Show in Hanap (opens a new Hanap window at its folder with the file selected) and Show in Explorer (the same in Windows Explorer). You pick which copies go to the Recycle Bin. The video preview scan in the bottom bar also has Pause, Resume and Stop, plus a speed choice: Gentle (default, made to leave running while you work), Normal or Full speed. The same speed choice is next to Scan Video Lengths & Previews in Drives & Settings, and a change applies from the next video.
+The scan checks size first, then the start and end of each file, then a full BLAKE3 hash. While it runs, the Scan button turns into Pause (press again to Resume), with Stop next to it; Stop keeps the matches confirmed so far and the next scan continues from there. Each copy has Show in Hanap (opens a new Hanap window at its folder with the file selected) and Show in Explorer (the same in Windows Explorer). Right-click a name or path to copy it or to exclude that folder. You pick which copies go to the Recycle Bin. The video preview scan in the bottom bar also has Pause, Resume and Stop, plus a speed choice: Gentle (default, made to leave running while you work), Normal or Full speed. The same speed choice is next to Scan Video Lengths & Previews in Drives & Settings, and a change applies from the next video.
 
 Excluded folders: open Excluded folders on the Duplicates tab to add a folder by typing or pasting its path, or right-click a folder in Seeker and choose Exclude from Duplicates. The duplicate scan does not read those folders or anything inside them, and their files are not listed. They stay searchable and browsable, and the list is separate from the ignored folders used by drive scans. After removing one, scan again so its files get compared.
 
@@ -245,5 +245,7 @@ Make Hanap Default File Manager: folders and drives opened from other apps and s
 F1 Guide, Ctrl+F search, Ctrl+L or Alt+D address bar, Ctrl+T / Ctrl+W tabs, Alt+Left / Alt+Right / Alt+Up navigate, F5 refresh, F2 rename, Del recycle.
 
 Ctrl+A select all, Ctrl+I invert selection, Esc clear selection, Ctrl+C / Ctrl+X / Ctrl+V copy, cut, paste, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+Shift+N new folder, Shift+Del permanent delete, Alt+Enter properties, Alt+P preview, Ctrl+Shift+1 to 8 views, Ctrl + mouse wheel zoom, Backspace back, Enter open.
+
+Copy, cut and paste use the Windows clipboard, so they work between Hanap and Explorer; Paste takes whatever is on the clipboard now. Pasting a copy into its own folder makes a "- Copy". Text that is only shown (paths, names, the Preview, Duplicates, SQL results, the message at the bottom) has a right-click Copy menu that copies the whole item; Ctrl+C copies just the part you highlighted.
 
 *Also searched as: hotkeys, keys, keyboard*

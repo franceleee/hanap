@@ -716,7 +716,8 @@ pub fn detect_transfer_conflicts(
             }
         }
         let target = dest_dir.join(name_os);
-        if target.exists() {
+        // Pasting onto itself is not a conflict: it becomes "name - Copy", as in Explorer.
+        if target.exists() && !is_same_or_descendant(&target, src) {
             conflicts.push(src_str.clone());
         }
     }
@@ -914,11 +915,16 @@ pub fn run_file_transfer_in_background(
 
             let direct_target = dest_dir.join(&name);
             let target = if direct_target.exists() {
-                match resolutions
-                    .get(src_str)
-                    .copied()
-                    .unwrap_or(ConflictResolution::KeepBoth)
-                {
+                // Replacing would first delete the target. Never when the source is it or inside it.
+                let resolution = if is_same_or_descendant(&direct_target, &src) {
+                    ConflictResolution::KeepBoth
+                } else {
+                    resolutions
+                        .get(src_str)
+                        .copied()
+                        .unwrap_or(ConflictResolution::KeepBoth)
+                };
+                match resolution {
                     ConflictResolution::Skip => {
                         tctx.items_done = idx + 1;
                         continue;
@@ -1414,7 +1420,89 @@ pub fn open_terminal_here(dir: &str) -> Result<(), String> {
     }
 }
 
-pub fn set_clipboard_files(paths: &[String]) {
+/// Windows' own "has the clipboard changed" counter.
+pub fn clipboard_sequence() -> u32 {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetClipboardSequenceNumber() -> u32;
+        }
+        unsafe { GetClipboardSequenceNumber() }
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
+/// True when the files on the clipboard were Cut (here or in Explorer), so Paste should move them.
+pub fn clipboard_prefers_move() -> bool {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+
+        #[link(name = "user32")]
+        extern "system" {
+            fn OpenClipboard(hWndNewOwner: *mut c_void) -> i32;
+            fn CloseClipboard() -> i32;
+            fn GetClipboardData(uFormat: u32) -> *mut c_void;
+            fn RegisterClipboardFormatW(name: *const u16) -> u32;
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GlobalLock(hMem: *mut c_void) -> *mut c_void;
+            fn GlobalUnlock(hMem: *mut c_void) -> i32;
+        }
+
+        let name: Vec<u16> = "Preferred DropEffect\0".encode_utf16().collect();
+        unsafe {
+            let format = RegisterClipboardFormatW(name.as_ptr());
+            if format == 0 || OpenClipboard(std::ptr::null_mut()) == 0 {
+                return false;
+            }
+            let mut effect = 0u32;
+            let handle = GetClipboardData(format);
+            if !handle.is_null() {
+                let ptr = GlobalLock(handle) as *const u32;
+                if !ptr.is_null() {
+                    effect = ptr.read_unaligned();
+                    GlobalUnlock(handle);
+                }
+            }
+            CloseClipboard();
+            effect & 2 != 0 // DROPEFFECT_MOVE
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Empties the clipboard (after cut files have been moved, as Explorer does).
+pub fn clear_clipboard() {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+
+        #[link(name = "user32")]
+        extern "system" {
+            fn OpenClipboard(hWndNewOwner: *mut c_void) -> i32;
+            fn CloseClipboard() -> i32;
+            fn EmptyClipboard() -> i32;
+        }
+        unsafe {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                EmptyClipboard();
+                CloseClipboard();
+            }
+        }
+    }
+}
+
+/// Puts files on the Windows clipboard so Hanap and Explorer can paste them.
+pub fn set_clipboard_files(paths: &[String], cut: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::ffi::c_void;
@@ -1434,6 +1522,7 @@ pub fn set_clipboard_files(paths: &[String]) {
             fn CloseClipboard() -> i32;
             fn EmptyClipboard() -> i32;
             fn SetClipboardData(uFormat: u32, hMem: *mut c_void) -> *mut c_void;
+            fn RegisterClipboardFormatW(name: *const u16) -> u32;
         }
 
         #[link(name = "kernel32")]
@@ -1448,8 +1537,9 @@ pub fn set_clipboard_files(paths: &[String]) {
         const GHND: u32 = 0x0042;
 
         if paths.is_empty() {
-            return;
+            return Ok(());
         }
+        let busy = || "Could not copy: the Windows clipboard is busy. Try again.".to_string();
 
         let mut wide_list: Vec<u16> = Vec::new();
         for p in paths {
@@ -1464,12 +1554,12 @@ pub fn set_clipboard_files(paths: &[String]) {
         unsafe {
             let hmem = GlobalAlloc(GHND, total_bytes);
             if hmem.is_null() {
-                return;
+                return Err(busy());
             }
             let ptr = GlobalLock(hmem) as *mut u8;
             if ptr.is_null() {
                 GlobalFree(hmem);
-                return;
+                return Err(busy());
             }
 
             let header = DROPFILES {
@@ -1487,20 +1577,43 @@ pub fn set_clipboard_files(paths: &[String]) {
             );
             GlobalUnlock(hmem);
 
-            if OpenClipboard(std::ptr::null_mut()) != 0 {
-                EmptyClipboard();
-                if SetClipboardData(CF_HDROP, hmem).is_null() {
-                    GlobalFree(hmem);
-                }
-                CloseClipboard();
-            } else {
+            if OpenClipboard(std::ptr::null_mut()) == 0 {
                 GlobalFree(hmem);
+                return Err(busy());
+            }
+            EmptyClipboard();
+            if SetClipboardData(CF_HDROP, hmem).is_null() {
+                GlobalFree(hmem);
+                CloseClipboard();
+                return Err(busy());
+            }
+            // DROPEFFECT_MOVE for Cut, otherwise COPY | LINK, the same values Explorer writes.
+            let name: Vec<u16> = "Preferred DropEffect\0".encode_utf16().collect();
+            let format = RegisterClipboardFormatW(name.as_ptr());
+            let mut flagged = false;
+            let effect_mem = GlobalAlloc(GHND, 4);
+            if format != 0 && !effect_mem.is_null() {
+                let p = GlobalLock(effect_mem) as *mut u32;
+                if !p.is_null() {
+                    p.write_unaligned(if cut { 2 } else { 5 });
+                    GlobalUnlock(effect_mem);
+                    flagged = !SetClipboardData(format, effect_mem).is_null();
+                }
+            }
+            if !flagged && !effect_mem.is_null() {
+                GlobalFree(effect_mem);
+            }
+            CloseClipboard();
+            if cut && !flagged {
+                return Err("Cut could not be marked: pasting will copy instead of move.".to_string());
             }
         }
+        Ok(())
     }
     #[cfg(not(windows))]
     {
-        let _ = paths;
+        let _ = (paths, cut);
+        Ok(())
     }
 }
 
@@ -1560,6 +1673,75 @@ pub fn get_clipboard_files() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn transfer_and_wait(sources: Vec<String>, dest: &Path, base: &Path) {
+        let mut res = HashMap::new();
+        for s in &sources {
+            res.insert(s.clone(), ConflictResolution::Replace);
+        }
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let cancel = Arc::new(AtomicBool::new(false));
+        run_file_transfer_in_background(
+            sources,
+            dest.to_path_buf(),
+            false,
+            res,
+            cancel,
+            base.join("test.db"),
+            tx,
+        );
+        loop {
+            if let BgEvent::FileTransferFinished { .. } =
+                rx.recv_timeout(Duration::from_secs(10)).unwrap()
+            {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn pasting_onto_itself_never_destroys_the_source() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp")
+            .join(format!("selfpaste-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("a").join("a")).unwrap();
+        let file = base.join("one.txt");
+        fs::write(&file, "keep me").unwrap();
+        fs::write(base.join("a").join("a").join("deep.txt"), "deep").unwrap();
+
+        // Copy and paste back into the same folder, even with Replace chosen.
+        let same = vec![file.to_string_lossy().to_string()];
+        assert!(detect_transfer_conflicts(&same, &base, false).is_empty());
+        transfer_and_wait(same, &base, &base);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "keep me");
+        assert_eq!(fs::read_to_string(base.join("one - Copy.txt")).unwrap(), "keep me");
+
+        // Copy a\a up one level: the folder it would replace contains the source.
+        let inner = vec![base.join("a").join("a").to_string_lossy().to_string()];
+        assert!(detect_transfer_conflicts(&inner, &base, false).is_empty());
+        transfer_and_wait(inner, &base, &base);
+        assert_eq!(fs::read_to_string(base.join("a").join("a").join("deep.txt")).unwrap(), "deep");
+        assert!(base.join("a - Copy").join("deep.txt").exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Overwrites the real clipboard, so it only runs when asked:
+    /// cargo test clipboard_round_trip -- --ignored
+    #[test]
+    #[ignore]
+    fn clipboard_round_trip() {
+        let paths = vec![env!("CARGO_MANIFEST_DIR").to_string() + r"\Cargo.toml"];
+        set_clipboard_files(&paths, true).unwrap();
+        assert_eq!(get_clipboard_files(), paths);
+        assert!(clipboard_prefers_move());
+        set_clipboard_files(&paths, false).unwrap();
+        assert!(!clipboard_prefers_move());
+        clear_clipboard();
+        assert!(get_clipboard_files().is_empty());
+    }
 
     #[test]
     fn natural_cmp_orders_numbers_like_windows_explorer() {

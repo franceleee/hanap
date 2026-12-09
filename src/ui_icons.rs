@@ -238,6 +238,29 @@ pub fn text_menu(resp: &Response, text: &mut String) -> bool {
     text_menu_impl(resp, text, false)
 }
 
+/// Status line message left by a copy menu; the app picks it up on the next frame.
+pub fn copied_note_id() -> egui::Id {
+    egui::Id::new("hanap_copied_note")
+}
+
+pub fn copy_and_note(ctx: &egui::Context, what: &str, text: String) {
+    ctx.copy_text(text);
+    ctx.data_mut(|d| d.insert_temp(copied_note_id(), format!("Copied {} to clipboard.", what)));
+    ctx.request_repaint();
+}
+
+/// Right-click Copy menu for text that is only displayed. Each entry is (what, text).
+pub fn copy_menu(resp: &Response, entries: &[(&str, &str)]) {
+    resp.context_menu(|ui| {
+        for (what, text) in entries {
+            if ui.button(format!("Copy {}", what)).clicked() {
+                copy_and_note(ui.ctx(), what, text.to_string());
+                ui.close_menu();
+            }
+        }
+    });
+}
+
 /// Same as text_menu, for multi-line boxes (pasted line breaks are kept).
 pub fn text_menu_multiline(resp: &Response, text: &mut String) -> bool {
     text_menu_impl(resp, text, true)
