@@ -55,8 +55,13 @@ fn main() -> eframe::Result<()> {
         }
     }
 
+    // Title bar and taskbar icon. The .exe's own icon is added by build.rs.
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app_icon.png"))
+        .expect("assets/app_icon.png is built into the program");
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(icon)
             .with_title("Hanap")
             .with_inner_size([1380.0, 860.0])
             .with_min_inner_size([960.0, 600.0]),
