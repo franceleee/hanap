@@ -12,6 +12,8 @@ mod guide;
 mod guide_text;
 mod models;
 mod scanner;
+#[cfg(windows)]
+mod shell_menu;
 mod theme;
 mod thumbs;
 mod ui_icons;

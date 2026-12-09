@@ -74,6 +74,9 @@ pub struct AppConfig {
     pub ui_font_size: f32,
     /// Minimum file size in KB for duplicate scanning (default 100 KB).
     pub duplicate_min_kb: u64,
+    /// Folders (and everything inside) the duplicate finder leaves alone.
+    #[serde(default)]
+    pub duplicate_excluded_folders: Vec<String>,
     /// Skip system / noisy folders when scanning.
     pub ignored_folder_names: Vec<String>,
     /// Animation switches (master toggle, speed, each effect).
@@ -144,6 +147,7 @@ impl Default for AppConfig {
             anim: crate::anim::AnimSettings::default(),
             ui_font_size: default_ui_font_size(),
             duplicate_min_kb: 100,
+            duplicate_excluded_folders: Vec::new(),
             preview_scan_speed: PreviewScanSpeed::Gentle,
             ignored_folder_names: vec![
                 "$Recycle.Bin".to_string(),

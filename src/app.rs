@@ -15,7 +15,7 @@ use crate::foldersize::{is_archive_path, FolderSizes, Report, Totals, Wanted};
 use crate::db::{
     map_kind_filter, parse_date_range, parse_size_condition, tokenize_search_text, Database,
 };
-use crate::duplicates::{load_duplicate_groups, run_duplicate_scan_in_background};
+use crate::duplicates::{is_excluded, load_duplicate_groups, run_duplicate_scan_in_background};
 use crate::flourish::SeasonalFlourish;
 use crate::models::{
     default_column_specs, BgEvent, ColumnId, ColumnSpec, ConflictResolution, DriveConfig,
@@ -224,6 +224,9 @@ enum ItemAction {
     Trash(Vec<String>),
     RequestPermanentDelete(Vec<String>),
     OpenProperties(String),
+    ExcludeFromDuplicates(String),
+    /// The clicked item first, then the rest of the selection.
+    WindowsMenu(Vec<String>),
 }
 
 struct StarterQuery {
@@ -315,6 +318,10 @@ pub struct HanapApp {
     confirm_perm_delete: Option<Vec<String>>,
     text_preview_cache: Option<(String, String, bool)>,
     folder_sizes: FolderSizes,
+    select_address_once: bool,
+    dup_exclude_input: String,
+    #[cfg(windows)]
+    shell_menu: crate::shell_menu::ShellMenu,
 
     // Duplicates state
     duplicate_groups: Vec<DuplicateGroup>,
@@ -464,6 +471,10 @@ impl HanapApp {
             confirm_perm_delete: None,
             text_preview_cache: None,
             folder_sizes: FolderSizes::default(),
+            select_address_once: false,
+            dup_exclude_input: String::new(),
+            #[cfg(windows)]
+            shell_menu: Default::default(),
             duplicate_groups: Vec::new(),
             selected_dup_group: None,
             dup_scanning: false,
@@ -510,7 +521,11 @@ impl HanapApp {
             app.reveal_in_hanap(&f);
         }
         if let Some(ref db) = app.db {
-            if let Ok(groups) = load_duplicate_groups(db, (app.config.duplicate_min_kb * 1024) as i64)
+            if let Ok(groups) = load_duplicate_groups(
+                db,
+                (app.config.duplicate_min_kb * 1024) as i64,
+                &app.config.duplicate_excluded_folders,
+            )
             {
                 app.duplicate_groups = groups;
             }
@@ -936,6 +951,13 @@ impl HanapApp {
                         )
                     };
                     self.dup_progress_text.clear();
+                    // The list may have been edited while the scan ran.
+                    let mut groups = groups;
+                    for g in &mut groups {
+                        g.files
+                            .retain(|f| !is_excluded(&f.path, &self.config.duplicate_excluded_folders));
+                    }
+                    groups.retain(|g| g.files.len() > 1);
                     self.duplicate_groups = groups;
                     self.selected_dup_group = if self.duplicate_groups.is_empty() {
                         None
@@ -988,6 +1010,11 @@ impl HanapApp {
                     self.system_drives = list_system_drives();
                     need_refresh = true;
                     need_stats = true;
+                }
+                BgEvent::ShellClipboardChanged => {
+                    // Let Paste use what Windows now holds, not an older Hanap copy.
+                    self.clipboard_paths.clear();
+                    self.clipboard_is_cut = false;
                 }
                 BgEvent::ActiveDirChanged => {
                     if let Some(dir) = self.search_tabs[self.active_search_tab]
@@ -1180,6 +1207,129 @@ impl HanapApp {
         }
     }
 
+    #[cfg(windows)]
+    fn show_windows_menu(&mut self, mut paths: Vec<String>) {
+        use crate::shell_menu::Target;
+        // Windows builds one menu per folder, so a selection spread across folders (search
+        // results) falls back to the clicked item.
+        let parent = paths.first().and_then(|p| parent_of_path(p));
+        let total = paths.len();
+        paths.retain(|p| parent_of_path(p) == parent);
+        if paths.len() != total {
+            paths.truncate(1);
+            self.status_line =
+                "Selected items are in different folders: Windows menu is for the clicked item only."
+                    .to_string();
+        }
+        if let Err(e) = self.shell_menu.show(Target::Items(paths), &self.bg_tx) {
+            self.status_line = e;
+        }
+    }
+
+    #[cfg(windows)]
+    fn show_windows_background_menu(&mut self, dir: String) {
+        let target = crate::shell_menu::Target::Background(dir);
+        if let Err(e) = self.shell_menu.show(target, &self.bg_tx) {
+            self.status_line = e;
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn show_windows_menu(&mut self, _paths: Vec<String>) {}
+
+    #[cfg(not(windows))]
+    fn show_windows_background_menu(&mut self, _dir: String) {}
+
+    fn exclude_from_duplicates(&mut self, folder: &str) {
+        let folder = normalize_windows_path(folder.trim().trim_matches('"'));
+        if !Path::new(&folder).is_absolute() {
+            self.status_line = "Type a full folder path, such as E:\\Videos.".to_string();
+            return;
+        }
+        if is_excluded(&folder, &self.config.duplicate_excluded_folders) {
+            self.status_line = format!("Already excluded from Duplicates: {}", folder);
+            return;
+        }
+        self.status_line = format!("Excluded from Duplicates: {}", folder);
+        self.config.duplicate_excluded_folders.push(folder);
+        self.dup_exclusions_changed();
+    }
+
+    fn dup_exclusions_changed(&mut self) {
+        if let Err(e) = self.config.save() {
+            self.status_line = format!("Excluded folders were not saved: {}", e);
+        }
+        self.reload_duplicate_groups();
+    }
+
+    /// Shows the matches already confirmed, minus excluded folders.
+    fn reload_duplicate_groups(&mut self) {
+        let Some(ref db) = self.db else {
+            return;
+        };
+        match load_duplicate_groups(
+            db,
+            (self.config.duplicate_min_kb * 1024) as i64,
+            &self.config.duplicate_excluded_folders,
+        ) {
+            Ok(groups) => {
+                self.duplicate_groups = groups;
+                self.selected_dup_group = (!self.duplicate_groups.is_empty()).then_some(0);
+            }
+            Err(e) => self.status_line = format!("Could not reload duplicates: {}", e),
+        }
+    }
+
+    fn ui_duplicate_exclusions(&mut self, ui: &mut egui::Ui) {
+        let title = format!("Excluded folders ({})", self.config.duplicate_excluded_folders.len());
+        let mut add = false;
+        let mut remove: Option<usize> = None;
+        egui::CollapsingHeader::new(title)
+            .id_salt("dup_excluded")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.dup_exclude_input)
+                            .desired_width(420.0)
+                            .hint_text("Type or paste a folder path"),
+                    );
+                    crate::ui_icons::text_menu(&resp, &mut self.dup_exclude_input);
+                    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let has_text = !self.dup_exclude_input.trim().is_empty();
+                    let clicked = crate::ui_icons::button(
+                        ui,
+                        crate::ui_icons::Icon::NewFolder,
+                        "Exclude this folder (Enter)",
+                        has_text,
+                    )
+                    .clicked();
+                    add = has_text && (enter || clicked);
+                });
+                egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                    for (i, folder) in self.config.duplicate_excluded_folders.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            if ui.small_button("×").on_hover_text("Stop excluding").clicked() {
+                                remove = Some(i);
+                            }
+                            ui.label(folder);
+                        });
+                    }
+                });
+            });
+        if add {
+            let folder = std::mem::take(&mut self.dup_exclude_input);
+            self.exclude_from_duplicates(&folder);
+        }
+        if let Some(i) = remove {
+            let folder = self.config.duplicate_excluded_folders.remove(i);
+            self.status_line = format!(
+                "No longer excluded: {}. Scan again to check files not compared before.",
+                folder
+            );
+            self.dup_exclusions_changed();
+        }
+    }
+
     fn trash_paths(&mut self, paths: &[String]) {
         if paths.is_empty() {
             return;
@@ -1212,7 +1362,11 @@ impl HanapApp {
             self.refresh_active_tab();
             if let Some(ref db) = self.db {
                 if let Ok(groups) =
-                    load_duplicate_groups(db, (self.config.duplicate_min_kb * 1024) as i64)
+                    load_duplicate_groups(
+                    db,
+                    (self.config.duplicate_min_kb * 1024) as i64,
+                    &self.config.duplicate_excluded_folders,
+                )
                 {
                     self.duplicate_groups = groups;
                 }
@@ -1367,6 +1521,8 @@ impl HanapApp {
                         self.status_line = e;
                     }
                 }
+                ItemAction::ExcludeFromDuplicates(folder) => self.exclude_from_duplicates(&folder),
+                ItemAction::WindowsMenu(paths) => self.show_windows_menu(paths),
                 ItemAction::CopyText(text, label) => {
                     ctx.copy_text(text);
                     self.status_line = format!("Copied {} to clipboard.", label);
@@ -3060,6 +3216,15 @@ impl HanapApp {
                     resp.request_focus();
                     self.focus_address_once = false;
                 }
+                if std::mem::take(&mut self.select_address_once) {
+                    let mut state = egui::TextEdit::load_state(ui.ctx(), resp.id).unwrap_or_default();
+                    let end = egui::text::CCursor::new(tab.address_input.chars().count());
+                    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        end,
+                    )));
+                    state.store(ui.ctx(), resp.id);
+                }
                 if ui.input(|i| i.key_pressed(egui::Key::Tab)) {
                     if let Some(first) = self.address_suggestions.first() {
                         tab.address_input = first.clone();
@@ -3223,7 +3388,7 @@ impl HanapApp {
                                 egui::Sense::click(),
                             );
                             if edit_resp
-                                .on_hover_text("Click to type path (Ctrl+L)")
+                                .on_hover_text("Click to copy the path (and type a new one)")
                                 .clicked()
                             {
                                 activate_edit = true;
@@ -3240,6 +3405,11 @@ impl HanapApp {
                     };
                     tab.address_editing = true;
                     self.focus_address_once = true;
+                    self.select_address_once = true;
+                    if let TabLocation::Folder(p) = &tab.location {
+                        ui.ctx().copy_text(p.clone());
+                        self.status_line = "Address copied.".to_string();
+                    }
                 }
             }
 
@@ -4126,6 +4296,7 @@ impl HanapApp {
         let mut do_scan: Option<String> = None;
         let mut do_win_exp: Option<String> = None;
         let mut do_ps: Option<String> = None;
+        let mut do_win_menu: Option<String> = None;
 
         resp.context_menu(|ui| {
             ui.menu_button("👁 View", |ui| {
@@ -4222,6 +4393,10 @@ impl HanapApp {
                     do_ps = Some(dir.clone());
                     ui.close_menu();
                 }
+                if cfg!(windows) && ui.button("⋯ More Windows options").clicked() {
+                    do_win_menu = Some(dir.clone());
+                    ui.close_menu();
+                }
             }
         });
 
@@ -4270,6 +4445,9 @@ impl HanapApp {
         }
         if let Some(dir) = do_win_exp {
             let _ = open_file(&dir);
+        }
+        if let Some(dir) = do_win_menu {
+            self.show_windows_background_menu(dir);
         }
         if let Some(dir) = do_ps {
             if let Err(e) = open_terminal_here(&dir) {
@@ -6673,6 +6851,7 @@ impl HanapApp {
                     run_duplicate_scan_in_background(
                         self.config.db_path(),
                         self.config.duplicate_min_kb,
+                        self.config.duplicate_excluded_folders.clone(),
                         self.dup_pause.clone(),
                         self.dup_cancel.clone(),
                         self.bg_tx.clone(),
@@ -6707,6 +6886,7 @@ impl HanapApp {
                         .animate(!paused && !stopping),
                 );
             }
+            self.ui_duplicate_exclusions(ui);
             ui.add_space(4.0);
         });
 
@@ -7875,6 +8055,10 @@ fn attach_item_context_menu(
                 actions.push(ItemAction::PinFolder(rec.path.clone()));
                 ui.close_menu();
             }
+            if ui.button("♊ Exclude from Duplicates").clicked() {
+                actions.push(ItemAction::ExcludeFromDuplicates(rec.path.clone()));
+                ui.close_menu();
+            }
         } else {
             if ui.button("🔍 Open Parent Folder").clicked() {
                 actions.push(ItemAction::OpenFolderInCurrentTab(rec.parent_dir.clone()));
@@ -7952,6 +8136,12 @@ fn attach_item_context_menu(
         ui.separator();
         if ui.button("ℹ Properties (Alt+Enter)").clicked() {
             actions.push(ItemAction::OpenProperties(rec.path.clone()));
+            ui.close_menu();
+        }
+        if cfg!(windows) && ui.button("⋯ More Windows options").clicked() {
+            let mut paths = vec![rec.path.clone()];
+            paths.extend(target_paths.iter().filter(|p| **p != rec.path).cloned());
+            actions.push(ItemAction::WindowsMenu(paths));
             ui.close_menu();
         }
     });

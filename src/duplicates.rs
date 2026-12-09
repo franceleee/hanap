@@ -21,6 +21,7 @@ const PARTIAL_CHUNK: usize = 64 * 1024; // 64 KB start + 64 KB end
 pub fn run_duplicate_scan_in_background(
     db_path: PathBuf,
     min_kb: u64,
+    excluded: Vec<String>,
     pause: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     tx: Sender<BgEvent>,
@@ -48,6 +49,15 @@ pub fn run_duplicate_scan_in_background(
                 return;
             }
         };
+
+        // Excluded files are dropped before any reading, and so are sizes left with one file.
+        let mut candidates = candidates;
+        candidates.retain(|c| !is_excluded(&c.1, &excluded));
+        let mut per_size: HashMap<i64, usize> = HashMap::new();
+        for c in &candidates {
+            *per_size.entry(c.2).or_default() += 1;
+        }
+        candidates.retain(|c| per_size[&c.2] > 1);
 
         let total = candidates.len();
         let _ = tx.send(BgEvent::DuplicateProgress {
@@ -133,7 +143,7 @@ pub fn run_duplicate_scan_in_background(
         }
 
         // Load confirmed duplicate groups from SQLite
-        match load_duplicate_groups(&db, min_bytes) {
+        match load_duplicate_groups(&db, min_bytes, &excluded) {
             Ok(groups) => {
                 let _ = tx.send(BgEvent::DuplicateFinished { groups, stopped });
             }
@@ -156,12 +166,31 @@ fn wait_if_paused(pause: &AtomicBool, cancel: &AtomicBool) -> bool {
     cancel.load(Ordering::Relaxed)
 }
 
-pub fn load_duplicate_groups(db: &Database, min_bytes: i64) -> Result<Vec<DuplicateGroup>, String> {
+/// True when `path` is one of the excluded folders or inside one (ignoring letter case).
+pub fn is_excluded(path: &str, excluded: &[String]) -> bool {
+    let path = path.to_lowercase();
+    excluded.iter().any(|folder| {
+        let folder = folder.trim_end_matches(['\\', '/']).to_lowercase();
+        !folder.is_empty()
+            && path
+                .strip_prefix(&folder)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['\\', '/']))
+    })
+}
+
+pub fn load_duplicate_groups(
+    db: &Database,
+    min_bytes: i64,
+    excluded: &[String],
+) -> Result<Vec<DuplicateGroup>, String> {
     let rows = db.load_confirmed_duplicates(min_bytes)?;
     let mut groups: Vec<DuplicateGroup> = Vec::new();
     let mut index_by_hash: HashMap<String, usize> = HashMap::new();
 
     for (hash, rec) in rows {
+        if is_excluded(&rec.path, excluded) {
+            continue;
+        }
         if let Some(&idx) = index_by_hash.get(&hash) {
             groups[idx].files.push(rec);
         } else {
@@ -224,4 +253,20 @@ fn compute_full_hash(
     }
 
     Ok(hasher.finalize().to_hex().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excluded_folders_cover_their_contents_only() {
+        let ex = vec![r"E:\Keep".to_string(), r"B:\".to_string()];
+        assert!(is_excluded(r"e:\keep\a\b.mp4", &ex));
+        assert!(is_excluded(r"E:\Keep", &ex));
+        assert!(is_excluded(r"B:\anything.bin", &ex));
+        assert!(!is_excluded(r"E:\Keeper\a.mp4", &ex));
+        assert!(!is_excluded(r"E:\a.mp4", &ex));
+        assert!(!is_excluded(r"E:\a.mp4", &[String::new()]));
+    }
 }
