@@ -1,4 +1,4 @@
-# Hanap 1.0.8 Guide
+# Hanap 1.0.9 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -150,11 +150,13 @@ Buttons that cannot act right now are dimmed (for example Paste with nothing cop
 
 ### Copy, cut, paste, move
 
-Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes into the open folder. Dragging files onto a folder moves them.
+Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes into the open folder. Dragging files onto a folder moves them; dragging them out of the window hands them to other programs.
 
 Paste works with files copied in Windows Explorer too, and files copied in Hanap can be pasted in Explorer. If a file with the same name exists you choose Replace, Skip or Keep both. A transfer can be cancelled; files already copied stay, the rest are left untouched.
 
-*Also searched as: copy files, move files, paste, drag and drop, duplicate name*
+Drag files out of Hanap's window to drop them into a browser, a chat app, an editor, Explorer or the desktop. Once the pointer leaves the window, Windows carries the drag just as it does from Explorer, and the program you drop on decides whether it copies or moves the files. Esc cancels. Dropping them back onto Hanap does nothing; to move files into a folder, keep the pointer inside Hanap while you drag.
+
+*Also searched as: copy files, move files, paste, drag and drop, duplicate name, drag out, drag to another program, drag into browser, upload file, drag to discord*
 
 ### Rename and new folder
 

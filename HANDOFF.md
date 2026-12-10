@@ -46,7 +46,7 @@ highlighted text; Preview text right-click menu.
 - Right-click Copy on SQL results, Drives & Settings paths, header path, status message.
 
 ## Problems found by reading the code (not fixed)
-1. Dragging files OUT of Hanap into other programs: there is no code for it.
+1. Dragging files OUT of Hanap into other programs: there is no code for it. (Fixed in 1.0.9, drag_out.rs.)
 2. Replace in the name-conflict dialog deletes the existing item permanently, not to the Recycle
    Bin (win_fs.rs, run_file_transfer_in_background). Replacing a folder removes all of it.
 3. Scan Now on a folder entry (not a whole drive) removes the saved entries for the rest of that

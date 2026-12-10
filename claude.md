@@ -20,6 +20,7 @@ Notes for Claude agents working on Hanap. Shared rules for every AI are in Workf
 - app.rs: HanapApp, its types, new(), update() and the main tab layout. The rest of the UI is in src/app/ (one file per area: navigation, events, file_ops, shortcuts, nav_pane, top_chrome, this_pc, details_view, item_views, preview_pane, interaction, duplicates_tab, sql_tab, settings_tab, live_search, columns, item_menu); each starts with `use super::*;`. New UI code goes in the file for its area. header_location() (shortcuts.rs) feeds header + window title.
 - ui_icons.rs: symbol buttons, crumb arrows, icon menus, text_menu.
 - art.rs, anim.rs, guide.rs, guide_text.rs: see above.
+- drag_out.rs: dragging files out of the window into other programs (Windows DoDragDrop). The UI thread waits inside it until the drop; afterwards it posts WM_LBUTTONUP so egui sees the button come up.
 - util.rs: registry integration (default file manager, Win+E key, right-click menu). reveal_in_folder passes `/select,"path"` via raw_arg: plain .arg() quoting breaks paths with spaces (Explorer falls back to Documents).
 - hanap.exe --select <file> opens a window at the file's folder with it selected (Duplicates' Show in Hanap).
 - Preview scan speed: config.preview_scan_speed, live via Arc<AtomicU8>; video.rs maps it to ffmpeg priority class, -threads and rest per video. Don't refresh the folder view on every scan tick (throttled to 20 s).

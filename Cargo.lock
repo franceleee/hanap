@@ -1479,7 +1479,7 @@ dependencies = [
 
 [[package]]
 name = "hanap"
-version = "1.0.8"
+version = "1.0.9"
 dependencies = [
  "arboard",
  "blake3",
@@ -1496,6 +1496,7 @@ dependencies = [
  "trash",
  "walkdir",
  "windows 0.58.0",
+ "windows-core 0.58.0",
  "winresource",
 ]
 

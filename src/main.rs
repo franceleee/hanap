@@ -5,6 +5,8 @@ mod app;
 mod art;
 mod config;
 mod db;
+#[cfg(windows)]
+mod drag_out;
 mod duplicates;
 mod flourish;
 mod foldersize;

@@ -6,6 +6,7 @@ Shared record for every AI that touches this code. Add a dated line per change s
 - Every push carries its branch's version: Cargo.toml `version` and Cargo.lock's `hanap` version set to the numbered branch (for example 1.0.8). The window title, Guide and GUIDE.md show it.
 
 ## Log
+- 2026-12-10 [Claude] 1.0.9: files can be dragged out of Hanap into other programs (browsers, chat apps, editors, Explorer, desktop). Inside the window the drag works as before; once the pointer leaves it, drag_out.rs hands the drag to Windows (DoDragDrop) with Explorer's shell data, or a plain file list (CF_HDROP) when the items sit in different folders. Dropping back onto Hanap is ignored and reported. Test: drag_data_lists_the_files. Tried in the running app: the drag left the window and Windows took it.
 - 2026-12-09 [Claude] 1.0.8: version set to 1.0.8 (Cargo.toml was left at 1.0.5 in 1.0.6 and 1.0.7); the version rule above added. No code changed.
 - 2026-12-09 [Claude] 1.0.7: app.rs (8,454 lines) split into 17 files in src/app/ with every line unchanged; app.rs now 1,345 lines. No behavior change. Tests: 15 passed, 0 failed, 1 ignored (same as before).
 - 2026-12-09 [Claude] 1.0.6: Hanap runs at Above Normal priority so it stays usable while another program saturates the CPU; video preview frames are decoded on the NVIDIA GPU (ffmpeg -hwaccel cuda) with automatic fallback to the CPU (remembered after the first failure).

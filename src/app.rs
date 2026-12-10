@@ -338,6 +338,9 @@ pub struct HanapApp {
     frame_item_rects: Vec<(String, egui::Rect)>,
     dragging_paths: Option<Vec<String>>,
     drop_target_folder: Option<String>,
+    /// Files dragged out of the window and dropped back onto it (ignored when Windows delivers
+    /// them as an outside drop).
+    drag_out_returned: Option<(Vec<String>, Instant)>,
     dragging_col: Option<usize>,
     address_suggestions: Vec<String>,
     address_suggestions_for: String,
@@ -495,6 +498,7 @@ impl HanapApp {
             frame_item_rects: Vec::new(),
             dragging_paths: None,
             drop_target_folder: None,
+            drag_out_returned: None,
             dragging_col: None,
             address_suggestions: Vec::new(),
             address_suggestions_for: String::new(),
@@ -1106,7 +1110,9 @@ impl eframe::App for HanapApp {
                     .filter_map(|f| f.path.as_ref().map(|p| p.to_string_lossy().to_string()))
                     .collect()
             });
-            if !dropped.is_empty() {
+            if !dropped.is_empty() && self.is_own_drag_coming_back(&dropped) {
+                // Already reported when the drag ended.
+            } else if !dropped.is_empty() {
                 if let Some(dir) = self.search_tabs[self.active_search_tab]
                     .current_folder()
                     .map(|s| s.to_string())
@@ -1147,7 +1153,14 @@ impl eframe::App for HanapApp {
         if let Some(dragged) = self.dragging_paths.clone() {
             let primary_down = ctx.input(|i| i.pointer.primary_down());
             let ctrl_held = ctx.input(|i| i.modifiers.ctrl);
-            if primary_down {
+            let left_window = primary_down
+                && ctx
+                    .input(|i| i.pointer.latest_pos())
+                    .map_or(true, |p| !ctx.screen_rect().contains(p));
+            if left_window {
+                // Out of Hanap's window: Windows carries the drag on to other programs.
+                self.drag_files_out(dragged);
+            } else if primary_down {
                 if let Some(pos) = ctx.pointer_latest_pos() {
                     let label = if let Some(ref dest) = self.drop_target_folder {
                         let cross_drive = dragged.first().is_some_and(|s| {
