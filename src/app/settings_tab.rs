@@ -9,6 +9,14 @@ impl HanapApp {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.heading("Drives & Indexing");
                     ui.label(
+                        RichText::new(format!(
+                            "Indexed total: {} files  |  {} videos",
+                            self.total_files, self.total_videos
+                        ))
+                        .small()
+                        .color(theme::ACCENT_SOFT),
+                    );
+                    ui.label(
                         RichText::new(
                             "Mark archive drives (like B:\\) as Archive so Hanap keeps them searchable without constantly rescanning or spinning them up.",
                         )
@@ -176,6 +184,25 @@ impl HanapApp {
                                 theme::apply_theme(ctx, size);
                                 let _ = self.config.save();
                             }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Seasonal flourish:");
+                        let prev_flourish = self.config.flourish_mode;
+                        egui::ComboBox::from_id_salt("settings_flourish_combo")
+                            .selected_text(self.config.flourish_mode.label())
+                            .show_ui(ui, |ui| {
+                                for m in FlourishMode::ALL {
+                                    ui.selectable_value(
+                                        &mut self.config.flourish_mode,
+                                        m,
+                                        m.label(),
+                                    );
+                                }
+                            });
+                        if self.config.flourish_mode != prev_flourish {
+                            let _ = self.config.save();
                         }
                     });
 

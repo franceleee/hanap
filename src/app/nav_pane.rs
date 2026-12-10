@@ -1,6 +1,8 @@
-//! [Claude] 1.0.7: Left panel: Quick Access, This PC and the folder tree. Moved out of app.rs unchanged.
+//! Single right-side panel: Preview, Quick Access, and This PC (all collapsible and reorderable).
 
 use super::*;
+use crate::config::SidebarSection;
+use crate::ui_icons::{self, Icon};
 
 impl HanapApp {
     pub(super) fn ui_nav_pane(&mut self, ui: &mut egui::Ui) {
@@ -11,6 +13,7 @@ impl HanapApp {
         let mut open_recycle = false;
         let is_dragging = self.dragging_paths.is_some();
         let mut drop_target: Option<String> = None;
+        let mut swap_sections: Option<(usize, usize)> = None;
 
         let active_loc = self.search_tabs[self.active_search_tab].location.clone();
         let active_folder_lower = match &active_loc {
@@ -18,181 +21,126 @@ impl HanapApp {
             _ => None,
         };
 
+        // Determine which sections are currently visible, preserving user order.
+        let order_snap: Vec<SidebarSection> = self.config.sidebar_order.clone();
+        let visible_indices: Vec<(usize, SidebarSection)> = order_snap
+            .iter()
+            .enumerate()
+            .filter(|(_, sec)| match sec {
+                SidebarSection::Preview => self.config.show_preview_pane,
+                SidebarSection::QuickAccess | SidebarSection::ThisPc => self.config.show_nav_pane,
+            })
+            .map(|(i, &s)| (i, s))
+            .collect();
+
         ui.push_id("nav_pane_scroll", |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.add_space(4.0);
-                    if self.config.show_preview_pane {
-                        egui::CollapsingHeader::new(
-                            RichText::new("Preview").strong().color(theme::ACCENT_SOFT),
-                        )
-                        .id_salt("sec_preview")
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            self.ui_preview_pane(&pane_ctx, ui);
-                        });
-                        ui.add_space(4.0);
-                    }
-                    if !self.config.show_nav_pane {
-                        return;
-                    }
-                    egui::CollapsingHeader::new(
-                        RichText::new("Quick Access").strong().color(theme::ACCENT_SOFT),
-                    )
-                    .id_salt("sec_quick")
-                    .default_open(true)
-                    .show(ui, |ui| {
+                    let vis_len = visible_indices.len();
 
-                    let all_sel = active_loc == TabLocation::AllIndexed;
-                    if ui
-                        .selectable_label(all_sel, "⭐ All Indexed Files")
-                        .clicked()
-                    {
-                        nav_target = Some(TabLocation::AllIndexed);
-                    }
-
-                    let known = self.known_folders.clone();
-                    for kf in &known {
-                        let is_sel = active_folder_lower.as_deref()
-                            == Some(kf.path.to_ascii_lowercase().as_str());
-                        let label = format!("{} {}", kf.icon, kf.name);
-                        let resp = ui
-                            .selectable_label(is_sel, label)
-                            .on_hover_text(&kf.path);
-                        if is_dragging && resp.hovered() {
-                            drop_target = Some(kf.path.clone());
-                            ui.painter().rect_stroke(
-                                resp.rect,
-                                0.0,
-                                egui::Stroke::new(1.0_f32, theme::ACCENT),
-                            );
+                    for (vis_pos, &(cfg_idx, section)) in visible_indices.iter().enumerate() {
+                        if vis_pos > 0 {
+                            ui.add_space(6.0);
+                            ui.separator();
+                            ui.add_space(4.0);
                         }
-                        if resp.clicked() {
-                            nav_target = Some(TabLocation::Folder(kf.path.clone()));
-                        }
-                        if resp.middle_clicked() {
-                            new_tab_target = Some(TabLocation::Folder(kf.path.clone()));
-                        }
-                        resp.context_menu(|ui| {
-                            if ui.button("Open").clicked() {
-                                nav_target = Some(TabLocation::Folder(kf.path.clone()));
-                                ui.close_menu();
-                            }
-                            if ui.button("Open in New Tab").clicked() {
-                                new_tab_target = Some(TabLocation::Folder(kf.path.clone()));
-                                ui.close_menu();
-                            }
-                        });
-                    }
 
-                    let pinned = self.config.pinned_folders.clone();
-                    for pf in &pinned {
-                        let is_sel = active_folder_lower.as_deref()
-                            == Some(pf.to_ascii_lowercase().as_str());
-                        let short = Path::new(pf)
-                            .file_name()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or(pf.as_str());
-                        let resp = ui
-                            .selectable_label(is_sel, format!("📌 {}", truncate_str(short, 20)))
-                            .on_hover_text(pf);
-                        if is_dragging && resp.hovered() {
-                            drop_target = Some(pf.clone());
-                            ui.painter().rect_stroke(
-                                resp.rect,
-                                0.0,
-                                egui::Stroke::new(1.0_f32, theme::ACCENT),
-                            );
-                        }
-                        if resp.clicked() {
-                            nav_target = Some(TabLocation::Folder(pf.clone()));
-                        }
-                        if resp.middle_clicked() {
-                            new_tab_target = Some(TabLocation::Folder(pf.clone()));
-                        }
-                        resp.context_menu(|ui| {
-                            if ui.button("Open in New Tab").clicked() {
-                                new_tab_target = Some(TabLocation::Folder(pf.clone()));
-                                ui.close_menu();
-                            }
-                            if ui.button("Unpin from Quick Access").clicked() {
-                                unpin_target = Some(pf.clone());
-                                ui.close_menu();
-                            }
-                        });
-                    }
+                        let can_up = vis_pos > 0;
+                        let can_down = vis_pos + 1 < vis_len;
+                        let up_cfg_idx = if can_up { visible_indices[vis_pos - 1].0 } else { cfg_idx };
+                        let down_cfg_idx = if can_down { visible_indices[vis_pos + 1].0 } else { cfg_idx };
 
-                    if ui.selectable_label(false, "🗑 Recycle Bin").clicked() {
-                        open_recycle = true;
-                    }
-                    });
-
-                    ui.add_space(6.0);
-                    ui.separator();
-                    ui.add_space(2.0);
-
-                    let this_pc_sel = active_loc == TabLocation::ThisPc;
-                    if ui
-                        .selectable_label(
-                            this_pc_sel,
-                            RichText::new("🖥 This PC").strong(),
-                        )
-                        .clicked()
-                    {
-                        nav_target = Some(TabLocation::ThisPc);
-                    }
-
-                    // Render live system drives + any offline configured drives
-                    let mut root_items: Vec<(String, String, &'static str)> = self
-                        .system_drives
-                        .iter()
-                        .map(|d| (d.root_path.clone(), d.display_name(), d.kind.icon()))
-                        .collect();
-
-                    for cfg_drv in &self.config.drives {
-                        let norm = normalize_windows_path(&cfg_drv.root_path);
-                        if !root_items
-                            .iter()
-                            .any(|(r, _, _)| r.eq_ignore_ascii_case(&norm))
-                        {
-                            let icon = if cfg_drv.is_archive { "📦" } else { "💾" };
-                            root_items.push((norm, cfg_drv.label.clone(), icon));
-                        }
-                    }
-
-                    let mut toggle_expand: Option<String> = None;
-                    for (root_path, label, icon) in root_items {
-                        self.render_tree_node(
-                            ui,
-                            &root_path,
-                            &label,
-                            icon,
-                            0,
-                            active_folder_lower.as_deref(),
-                            is_dragging,
-                            &mut drop_target,
-                            &mut nav_target,
-                            &mut new_tab_target,
-                            &mut toggle_expand,
+                        let header_id = ui.make_persistent_id(("sidebar_sec", section.label()));
+                        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                            ui.ctx(),
+                            header_id,
+                            true,
                         );
-                    }
 
-                    if let Some(path) = toggle_expand {
-                        if self.tree_expanded.contains(&path) {
-                            self.tree_expanded.remove(&path);
-                        } else {
-                            self.tree_expanded.insert(path.clone());
-                            if !self.tree_children_cache.contains_key(&path) {
-                                let subs =
-                                    list_subdirectories(Path::new(&path), self.config.show_hidden_files);
-                                self.tree_children_cache.insert(path, subs);
+                        ui.horizontal(|ui| {
+                            let arrow = if state.is_open() { "▾" } else { "▸" };
+                            let hdr_resp = ui.add(
+                                egui::Button::new(
+                                    RichText::new(format!("{} {}", arrow, section.label()))
+                                        .strong()
+                                        .color(theme::ACCENT_SOFT),
+                                )
+                                .frame(false),
+                            );
+                            if hdr_resp.clicked() {
+                                state.toggle(ui);
                             }
-                        }
+
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                if ui_icons::mini_button(
+                                    ui,
+                                    Icon::MoveDown,
+                                    "Move section down",
+                                    can_down,
+                                )
+                                .clicked()
+                                {
+                                    swap_sections = Some((cfg_idx, down_cfg_idx));
+                                }
+                                if ui_icons::mini_button(
+                                    ui,
+                                    Icon::MoveUp,
+                                    "Move section up",
+                                    can_up,
+                                )
+                                .clicked()
+                                {
+                                    swap_sections = Some((cfg_idx, up_cfg_idx));
+                                }
+                            });
+                        });
+
+                        state.show_body_unindented(ui, |ui| {
+                            ui.add_space(2.0);
+                            match section {
+                                SidebarSection::Preview => {
+                                    self.ui_preview_pane(&pane_ctx, ui);
+                                }
+                                SidebarSection::QuickAccess => {
+                                    self.ui_sidebar_quick_access(
+                                        ui,
+                                        &active_loc,
+                                        active_folder_lower.as_deref(),
+                                        is_dragging,
+                                        &mut drop_target,
+                                        &mut nav_target,
+                                        &mut new_tab_target,
+                                        &mut unpin_target,
+                                        &mut open_recycle,
+                                    );
+                                }
+                                SidebarSection::ThisPc => {
+                                    self.ui_sidebar_this_pc(
+                                        ui,
+                                        &active_loc,
+                                        active_folder_lower.as_deref(),
+                                        is_dragging,
+                                        &mut drop_target,
+                                        &mut nav_target,
+                                        &mut new_tab_target,
+                                    );
+                                }
+                            }
+                        });
                     }
+                    ui.add_space(8.0);
                 });
         });
 
+        if let Some((a, b)) = swap_sections {
+            if a < self.config.sidebar_order.len() && b < self.config.sidebar_order.len() {
+                self.config.sidebar_order.swap(a, b);
+                let _ = self.config.save();
+            }
+        }
         if let Some(dt) = drop_target {
             self.drop_target_folder = Some(dt);
         }
@@ -213,12 +161,175 @@ impl HanapApp {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn ui_sidebar_quick_access(
+        &self,
+        ui: &mut egui::Ui,
+        active_loc: &TabLocation,
+        active_folder_lower: Option<&str>,
+        is_dragging: bool,
+        drop_target: &mut Option<String>,
+        nav_target: &mut Option<TabLocation>,
+        new_tab_target: &mut Option<TabLocation>,
+        unpin_target: &mut Option<String>,
+        open_recycle: &mut bool,
+    ) {
+        ui.spacing_mut().item_spacing.y = 1.0;
+
+        let all_sel = *active_loc == TabLocation::AllIndexed;
+        if ui_icons::sidebar_row(ui, Icon::Star, "All Indexed Files", all_sel).clicked() {
+            *nav_target = Some(TabLocation::AllIndexed);
+        }
+
+        for kf in &self.known_folders {
+            let is_sel = active_folder_lower == Some(kf.path.to_ascii_lowercase().as_str());
+            let resp = ui_icons::sidebar_row(ui, Icon::Folder, &kf.name, is_sel)
+                .on_hover_text(&kf.path);
+            if is_dragging && resp.hovered() {
+                *drop_target = Some(kf.path.clone());
+                ui.painter().rect_stroke(
+                    resp.rect,
+                    0.0,
+                    egui::Stroke::new(1.0_f32, theme::ACCENT),
+                );
+            }
+            if resp.clicked() {
+                *nav_target = Some(TabLocation::Folder(kf.path.clone()));
+            }
+            if resp.middle_clicked() {
+                *new_tab_target = Some(TabLocation::Folder(kf.path.clone()));
+            }
+            resp.context_menu(|ui| {
+                if ui.button("Open").clicked() {
+                    *nav_target = Some(TabLocation::Folder(kf.path.clone()));
+                    ui.close_menu();
+                }
+                if ui.button("Open in New Tab").clicked() {
+                    *new_tab_target = Some(TabLocation::Folder(kf.path.clone()));
+                    ui.close_menu();
+                }
+            });
+        }
+
+        for pf in &self.config.pinned_folders {
+            let is_sel = active_folder_lower == Some(pf.to_ascii_lowercase().as_str());
+            let short = Path::new(pf)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(pf.as_str());
+            let resp = ui_icons::sidebar_row(ui, Icon::Pin, short, is_sel).on_hover_text(pf);
+            if is_dragging && resp.hovered() {
+                *drop_target = Some(pf.clone());
+                ui.painter().rect_stroke(
+                    resp.rect,
+                    0.0,
+                    egui::Stroke::new(1.0_f32, theme::ACCENT),
+                );
+            }
+            if resp.clicked() {
+                *nav_target = Some(TabLocation::Folder(pf.clone()));
+            }
+            if resp.middle_clicked() {
+                *new_tab_target = Some(TabLocation::Folder(pf.clone()));
+            }
+            resp.context_menu(|ui| {
+                if ui.button("Open in New Tab").clicked() {
+                    *new_tab_target = Some(TabLocation::Folder(pf.clone()));
+                    ui.close_menu();
+                }
+                if ui.button("Unpin from Quick Access").clicked() {
+                    *unpin_target = Some(pf.clone());
+                    ui.close_menu();
+                }
+            });
+        }
+
+        if ui_icons::sidebar_row(ui, Icon::Trash, "Recycle Bin", false).clicked() {
+            *open_recycle = true;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ui_sidebar_this_pc(
+        &mut self,
+        ui: &mut egui::Ui,
+        active_loc: &TabLocation,
+        active_folder_lower: Option<&str>,
+        is_dragging: bool,
+        drop_target: &mut Option<String>,
+        nav_target: &mut Option<TabLocation>,
+        new_tab_target: &mut Option<TabLocation>,
+    ) {
+        ui.spacing_mut().item_spacing.y = 1.0;
+
+        let this_pc_sel = *active_loc == TabLocation::ThisPc;
+        if ui_icons::sidebar_row(ui, Icon::ThisPc, "This PC", this_pc_sel).clicked() {
+            *nav_target = Some(TabLocation::ThisPc);
+        }
+
+        // Render live system drives (with optional capacity ratio) + offline configured drives.
+        let mut root_items: Vec<(String, String, Option<f32>)> = self
+            .system_drives
+            .iter()
+            .map(|d| {
+                let ratio = if d.is_ready && d.total_bytes > 0 {
+                    Some((d.used_bytes() as f32 / d.total_bytes as f32).clamp(0.0, 1.0))
+                } else {
+                    None
+                };
+                (d.root_path.clone(), d.display_name(), ratio)
+            })
+            .collect();
+
+        for cfg_drv in &self.config.drives {
+            let norm = normalize_windows_path(&cfg_drv.root_path);
+            if !root_items
+                .iter()
+                .any(|(r, _, _)| r.eq_ignore_ascii_case(&norm))
+            {
+                root_items.push((norm, cfg_drv.label.clone(), None));
+            }
+        }
+
+        let mut toggle_expand: Option<String> = None;
+        for (root_path, label, usage_ratio) in root_items {
+            self.render_tree_node(
+                ui,
+                &root_path,
+                &label,
+                Icon::Drive,
+                usage_ratio,
+                0,
+                active_folder_lower,
+                is_dragging,
+                drop_target,
+                nav_target,
+                new_tab_target,
+                &mut toggle_expand,
+            );
+        }
+
+        if let Some(path) = toggle_expand {
+            if self.tree_expanded.contains(&path) {
+                self.tree_expanded.remove(&path);
+            } else {
+                self.tree_expanded.insert(path.clone());
+                if !self.tree_children_cache.contains_key(&path) {
+                    let subs =
+                        list_subdirectories(Path::new(&path), self.config.show_hidden_files);
+                    self.tree_children_cache.insert(path, subs);
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_tree_node(
         &self,
         ui: &mut egui::Ui,
         path: &str,
         label: &str,
-        icon: &str,
+        icon: Icon,
+        usage_ratio: Option<f32>,
         depth: usize,
         active_lower: Option<&str>,
         is_dragging: bool,
@@ -234,18 +345,19 @@ impl HanapApp {
         let is_selected = active_lower == Some(path.to_ascii_lowercase().as_str());
 
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
             ui.add_space(depth as f32 * 12.0);
             let arrow = if expanded { "▾" } else { "▸" };
             if ui
-                .add(egui::Button::new(RichText::new(arrow).small()).frame(false))
+                .add(
+                    egui::Button::new(RichText::new(arrow).small().color(theme::TEXT_MUTED))
+                        .frame(false),
+                )
                 .clicked()
             {
                 *toggle_expand = Some(path.to_string());
             }
-            let text = format!("{} {}", icon, truncate_str(label, 22));
-            let resp = ui
-                .selectable_label(is_selected, text)
-                .on_hover_text(path);
+            let resp = ui_icons::sidebar_row(ui, icon, label, is_selected).on_hover_text(path);
             if is_dragging && resp.hovered() {
                 *drop_target = Some(path.to_string());
                 ui.painter().rect_stroke(
@@ -272,6 +384,32 @@ impl HanapApp {
             });
         });
 
+        // Subtle muted storage bar for ready drives at depth 0
+        if let Some(ratio) = usage_ratio {
+            let bar_h = 2.5;
+            let bar_w = (ui.available_width() - 32.0).max(40.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(bar_w + 26.0, bar_h + 3.0), egui::Sense::hover());
+            if ui.is_rect_visible(rect) {
+                let track = egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + 24.0, rect.top()),
+                    Vec2::new(bar_w, bar_h),
+                );
+                ui.painter().rect_filled(track, 0.0, theme::BG_SURFACE);
+                let fill_col = if ratio >= 0.90 {
+                    theme::DANGER
+                } else if ratio >= 0.78 {
+                    theme::WARNING
+                } else {
+                    theme::ACCENT.gamma_multiply(0.75)
+                };
+                let fill = egui::Rect::from_min_size(
+                    track.min,
+                    Vec2::new((bar_w * ratio).max(2.0), bar_h),
+                );
+                ui.painter().rect_filled(fill, 0.0, fill_col);
+            }
+        }
+
         if expanded {
             if let Some(children) = self.tree_children_cache.get(path) {
                 for (child_name, child_path) in children.iter().take(120) {
@@ -279,7 +417,8 @@ impl HanapApp {
                         ui,
                         child_path,
                         child_name,
-                        "📁",
+                        Icon::Folder,
+                        None,
                         depth + 1,
                         active_lower,
                         is_dragging,

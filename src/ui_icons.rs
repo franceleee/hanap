@@ -28,6 +28,27 @@ pub enum Icon {
     Reveal,
     /// A folder with a view of its own.
     FolderView,
+    Sort,
+    View,
+    More,
+    NavPane,
+    PreviewPane,
+    CommandPalette,
+    MoveUp,
+    MoveDown,
+    Plus,
+    Close,
+    Folder,
+    Drive,
+    ThisPc,
+    Star,
+    Pin,
+    Trash,
+    Search,
+    Duplicates,
+    Sql,
+    Settings,
+    Guide,
 }
 
 fn seg(ui: &Ui, a: Pos2, b: Pos2, s: Stroke) {
@@ -179,7 +200,248 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, col: Color32) {
             let half = egui::Rect::from_min_max(r.min, pos2(c.x, r.max.y));
             ui.painter().rect_filled(half.shrink(2.5), 0.0, col);
         }
+        Icon::Sort => {
+            // Up arrow on left, down arrow on right
+            seg(ui, c + Vec2::new(-4.0, 6.5), c + Vec2::new(-4.0, -6.5), s);
+            seg(ui, c + Vec2::new(-4.0, -6.5), c + Vec2::new(-7.5, -2.5), s);
+            seg(ui, c + Vec2::new(-4.0, -6.5), c + Vec2::new(-0.5, -2.5), s);
+            seg(ui, c + Vec2::new(4.0, -6.5), c + Vec2::new(4.0, 6.5), s);
+            seg(ui, c + Vec2::new(4.0, 6.5), c + Vec2::new(0.5, 2.5), s);
+            seg(ui, c + Vec2::new(4.0, 6.5), c + Vec2::new(7.5, 2.5), s);
+        }
+        Icon::View => {
+            // 2x2 grid
+            for dx in [-4.0_f32, 4.0] {
+                for dy in [-4.0_f32, 4.0] {
+                    let r = egui::Rect::from_center_size(c + Vec2::new(dx, dy), Vec2::splat(5.5));
+                    ui.painter().rect_stroke(r, 0.0, s);
+                }
+            }
+        }
+        Icon::More => {
+            for dx in [-5.5_f32, 0.0, 5.5] {
+                ui.painter().circle_filled(c + Vec2::new(dx, 0.0), 1.5, col);
+            }
+        }
+        Icon::NavPane => {
+            // Right-docked sidebar icon
+            let r = egui::Rect::from_center_size(c, Vec2::new(16.0, 13.0));
+            ui.painter().rect_stroke(r, 0.0, s);
+            seg(ui, pos2(c.x + 2.5, r.min.y), pos2(c.x + 2.5, r.max.y), s);
+            seg(ui, pos2(c.x + 4.5, c.y - 2.5), pos2(r.max.x - 2.0, c.y - 2.5), s);
+            seg(ui, pos2(c.x + 4.5, c.y + 1.5), pos2(r.max.x - 2.0, c.y + 1.5), s);
+        }
+        Icon::PreviewPane => {
+            // Eye / inspection frame
+            let r = egui::Rect::from_center_size(c, Vec2::new(16.0, 12.0));
+            ui.painter().rect_stroke(r, 0.0, s);
+            ui.painter().circle_stroke(c, 3.0, s);
+            ui.painter().circle_filled(c, 1.0, col);
+        }
+        Icon::CommandPalette => {
+            // >_ prompt inside sharp frame
+            let r = egui::Rect::from_center_size(c, Vec2::new(16.0, 13.0));
+            ui.painter().rect_stroke(r, 0.0, s);
+            seg(ui, c + Vec2::new(-5.0, -3.0), c + Vec2::new(-1.5, 0.0), s);
+            seg(ui, c + Vec2::new(-1.5, 0.0), c + Vec2::new(-5.0, 3.0), s);
+            seg(ui, c + Vec2::new(0.5, 3.0), c + Vec2::new(5.0, 3.0), s);
+        }
+        Icon::MoveUp => {
+            seg(ui, c + Vec2::new(-4.0, 2.0), c + Vec2::new(0.0, -2.5), s);
+            seg(ui, c + Vec2::new(0.0, -2.5), c + Vec2::new(4.0, 2.0), s);
+        }
+        Icon::MoveDown => {
+            seg(ui, c + Vec2::new(-4.0, -2.0), c + Vec2::new(0.0, 2.5), s);
+            seg(ui, c + Vec2::new(0.0, 2.5), c + Vec2::new(4.0, -2.0), s);
+        }
+        Icon::Plus => {
+            seg(ui, c + Vec2::new(-5.0, 0.0), c + Vec2::new(5.0, 0.0), s);
+            seg(ui, c + Vec2::new(0.0, -5.0), c + Vec2::new(0.0, 5.0), s);
+        }
+        Icon::Close => {
+            seg(ui, c + Vec2::new(-4.0, -4.0), c + Vec2::new(4.0, 4.0), s);
+            seg(ui, c + Vec2::new(4.0, -4.0), c + Vec2::new(-4.0, 4.0), s);
+        }
+        Icon::Folder => {
+            let r = egui::Rect::from_center_size(c + Vec2::new(0.0, 1.0), Vec2::new(13.0, 9.5));
+            ui.painter().rect_stroke(r, 0.0, s);
+            seg(ui, r.left_top(), r.left_top() + Vec2::new(0.0, -2.2), s);
+            seg(ui, r.left_top() + Vec2::new(0.0, -2.2), r.left_top() + Vec2::new(5.0, -2.2), s);
+            seg(ui, r.left_top() + Vec2::new(5.0, -2.2), r.left_top() + Vec2::new(6.5, 0.0), s);
+        }
+        Icon::Drive => {
+            let r = egui::Rect::from_center_size(c, Vec2::new(13.0, 9.0));
+            ui.painter().rect_stroke(r, 0.0, s);
+            seg(ui, pos2(r.min.x, c.y + 1.5), pos2(r.max.x, c.y + 1.5), s);
+            ui.painter().circle_filled(pos2(r.max.x - 3.0, c.y + 3.0), 1.0, col);
+        }
+        Icon::ThisPc => {
+            let r = egui::Rect::from_center_size(c + Vec2::new(0.0, -1.5), Vec2::new(13.0, 8.5));
+            ui.painter().rect_stroke(r, 0.0, s);
+            seg(ui, c + Vec2::new(0.0, 2.8), c + Vec2::new(0.0, 5.5), s);
+            seg(ui, c + Vec2::new(-4.0, 5.5), c + Vec2::new(4.0, 5.5), s);
+        }
+        Icon::Star => {
+            let mut pts = Vec::with_capacity(11);
+            for i in 0..=10 {
+                let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+                let r = if i % 2 == 0 { 6.5 } else { 2.8 };
+                pts.push(pos2(c.x + r * a.cos(), c.y + r * a.sin()));
+            }
+            ui.painter().add(Shape::line(pts, s));
+        }
+        Icon::Pin => {
+            seg(ui, c + Vec2::new(-3.5, -5.0), c + Vec2::new(3.5, -5.0), s);
+            seg(ui, c + Vec2::new(-2.5, -5.0), c + Vec2::new(-3.5, 0.5), s);
+            seg(ui, c + Vec2::new(2.5, -5.0), c + Vec2::new(3.5, 0.5), s);
+            seg(ui, c + Vec2::new(-5.0, 0.5), c + Vec2::new(5.0, 0.5), s);
+            seg(ui, c + Vec2::new(0.0, 0.5), c + Vec2::new(0.0, 6.0), s);
+        }
+        Icon::Trash => {
+            seg(ui, c + Vec2::new(-6.0, -4.0), c + Vec2::new(6.0, -4.0), s);
+            seg(ui, c + Vec2::new(-2.0, -4.0), c + Vec2::new(-2.0, -6.2), s);
+            seg(ui, c + Vec2::new(2.0, -4.0), c + Vec2::new(2.0, -6.2), s);
+            seg(ui, c + Vec2::new(-2.0, -6.2), c + Vec2::new(2.0, -6.2), s);
+            seg(ui, c + Vec2::new(-4.5, -4.0), c + Vec2::new(-3.8, 6.0), s);
+            seg(ui, c + Vec2::new(4.5, -4.0), c + Vec2::new(3.8, 6.0), s);
+            seg(ui, c + Vec2::new(-3.8, 6.0), c + Vec2::new(3.8, 6.0), s);
+        }
+        Icon::Search => {
+            ui.painter().circle_stroke(c + Vec2::new(-1.5, -1.5), 4.5, s);
+            seg(ui, c + Vec2::new(1.8, 1.8), c + Vec2::new(5.8, 5.8), s);
+        }
+        Icon::Duplicates => {
+            let a = egui::Rect::from_min_size(c + Vec2::new(-6.0, -6.0), Vec2::new(8.5, 9.5));
+            let b = egui::Rect::from_min_size(c + Vec2::new(-2.0, -2.5), Vec2::new(8.5, 9.5));
+            ui.painter().rect_stroke(a, 0.0, s);
+            ui.painter().rect_filled(b, 0.0, theme::BG_PANEL);
+            ui.painter().rect_stroke(b, 0.0, s);
+        }
+        Icon::Sql => {
+            let r = egui::Rect::from_center_size(c, Vec2::new(12.0, 12.0));
+            ui.painter().rect_stroke(r, 0.0, s);
+            seg(ui, pos2(r.min.x, c.y - 2.0), pos2(r.max.x, c.y - 2.0), s);
+            seg(ui, pos2(r.min.x, c.y + 2.0), pos2(r.max.x, c.y + 2.0), s);
+        }
+        Icon::Settings => {
+            ui.painter().circle_stroke(c, 4.5, s);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let dir = Vec2::new(a.cos(), a.sin());
+                seg(ui, c + dir * 4.8, c + dir * 7.0, s);
+            }
+        }
+        Icon::Guide => {
+            let l = egui::Rect::from_min_size(c + Vec2::new(-6.5, -5.5), Vec2::new(6.5, 11.0));
+            let r = egui::Rect::from_min_size(c + Vec2::new(0.0, -5.5), Vec2::new(6.5, 11.0));
+            ui.painter().rect_stroke(l, 0.0, s);
+            ui.painter().rect_stroke(r, 0.0, s);
+        }
     }
+}
+
+/// Compact 20x20 ghost icon button (for reorder arrows, tab close/new, etc.).
+pub fn mini_button(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool) -> Response {
+    let size = Vec2::splat(20.0);
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    if ui.is_rect_visible(rect) {
+        if enabled && resp.hovered() {
+            ui.painter().rect_filled(rect, 0.0, theme::BG_ELEVATED);
+            ui.painter()
+                .rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::BORDER_ACTIVE));
+        }
+        let col = if !enabled {
+            theme::TEXT_MUTED.gamma_multiply(0.35)
+        } else if resp.hovered() {
+            Color32::WHITE
+        } else {
+            theme::TEXT_SECONDARY
+        };
+        paint(ui, icon, rect.center(), col);
+    }
+    resp.on_hover_text(tip)
+}
+
+/// Inline painted icon + text row for nav items and tabs (sharp, no raw emoji).
+pub fn icon_row(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
+    let text_col = if selected {
+        Color32::WHITE
+    } else {
+        theme::TEXT_PRIMARY
+    };
+    let icon_col = if selected {
+        theme::ACCENT_SOFT
+    } else {
+        theme::TEXT_SECONDARY
+    };
+    let galley = ui.painter().layout_no_wrap(
+        label.to_string(),
+        egui::TextStyle::Body.resolve(ui.style()),
+        text_col,
+    );
+    let h = galley.size().y.max(20.0) + 4.0;
+    let w = (22.0 + galley.size().x + 8.0).max(ui.available_width().min(120.0));
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+    if ui.is_rect_visible(rect) {
+        if selected {
+            ui.painter().rect_filled(rect, 0.0, theme::BG_SELECTED);
+            ui.painter()
+                .rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::BORDER_ACTIVE));
+        } else if resp.hovered() {
+            ui.painter().rect_filled(rect, 0.0, theme::BG_HOVER);
+        }
+        let icon_center = pos2(rect.left() + 11.0, rect.center().y);
+        paint(ui, icon, icon_center, icon_col);
+        let text_pos = pos2(rect.left() + 24.0, rect.center().y - galley.size().y * 0.5);
+        ui.painter().galley(text_pos, galley, text_col);
+    }
+    resp
+}
+
+/// Full-width selectable row with painted icon for the sidebar.
+pub fn sidebar_row(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
+    let text_col = if selected {
+        Color32::WHITE
+    } else {
+        theme::TEXT_PRIMARY
+    };
+    let icon_col = if selected {
+        theme::ACCENT_SOFT
+    } else {
+        theme::TEXT_SECONDARY
+    };
+    let avail_w = ui.available_width().max(80.0);
+    let h = (ui.text_style_height(&egui::TextStyle::Body) + 5.0).max(24.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(avail_w, h), Sense::click());
+    if ui.is_rect_visible(rect) {
+        if selected {
+            ui.painter().rect_filled(rect, 0.0, theme::BG_SELECTED);
+            let bar = egui::Rect::from_min_size(
+                pos2(rect.left(), rect.top() + 2.0),
+                Vec2::new(2.5, (rect.height() - 4.0).max(4.0)),
+            );
+            ui.painter().rect_filled(bar, 0.0, theme::ACCENT);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(rect, 0.0, theme::BG_HOVER);
+        }
+        let icon_center = pos2(rect.left() + 13.0, rect.center().y);
+        paint(ui, icon, icon_center, icon_col);
+        let text_x = rect.left() + 26.0;
+        let max_text_w = (rect.right() - text_x - 4.0).max(16.0);
+        let galley = egui::WidgetText::from(egui::RichText::new(label).color(text_col))
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                max_text_w,
+                egui::TextStyle::Body,
+            );
+        let text_pos = pos2(text_x, rect.center().y - galley.size().y * 0.5);
+        ui.painter()
+            .with_clip_rect(rect.intersect(ui.clip_rect()))
+            .galley(text_pos, galley, text_col);
+    }
+    resp
 }
 
 /// A square symbol button. Returns the response; check `.clicked()`.
@@ -240,8 +502,21 @@ pub fn crumb_arrow(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 
 /// A symbol button that opens a dropdown panel below it.
 pub fn menu_icon(ui: &mut Ui, icon: Icon, tip: &str, close_on_click: bool, add: impl FnOnce(&mut Ui)) {
-    let resp = button(ui, icon, tip, true);
-    let id = ui.make_persistent_id(("menu_icon", tip));
+    menu_icon_id(ui, tip, icon, tip, close_on_click, add);
+}
+
+/// Same as menu_icon, with a stable popup ID separate from the tooltip text.
+pub fn menu_icon_id(
+    ui: &mut Ui,
+    id_salt: &str,
+    icon: Icon,
+    tip: &str,
+    close_on_click: bool,
+    add: impl FnOnce(&mut Ui),
+) {
+    let id = ui.make_persistent_id(("menu_icon", id_salt));
+    let is_open = ui.memory(|m| m.is_popup_open(id));
+    let resp = toggle_button(ui, icon, tip, true, is_open);
     if resp.clicked() {
         ui.memory_mut(|m| m.toggle_popup(id));
     }

@@ -166,6 +166,14 @@ impl HanapApp {
             return;
         }
 
+        // Space toggles Quick Look on the selected item
+        if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::Space)) {
+            if self.search_tabs[self.active_search_tab].primary_selected.is_some() {
+                self.show_quick_look = !self.show_quick_look;
+            }
+            return;
+        }
+
         // Arrow navigation & Enter
         let move_down = ctx.input(|i| !i.modifiers.alt && i.key_pressed(egui::Key::ArrowDown));
         let move_up = ctx.input(|i| !i.modifiers.alt && i.key_pressed(egui::Key::ArrowUp));

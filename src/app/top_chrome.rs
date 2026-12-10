@@ -1,50 +1,55 @@
-//! [Claude] 1.0.7: Seeker top bar: address bar, search box and buttons. Moved out of app.rs unchanged.
+//! Seeker top chrome: tabs, navigation/address/search bar, compact active filter pills, and single-line icon toolbar.
 
 use super::*;
+use crate::ui_icons::{self, Icon};
 
 impl HanapApp {
     pub(super) fn ui_explorer_top_chrome(&mut self, ui: &mut egui::Ui) {
-        // 1. Explorer Tabs Strip
+        // 1. Explorer Tabs Strip (clean, sharp, vector icons)
         let mut switch_to: Option<usize> = None;
         let mut close_idx: Option<usize> = None;
         let mut add_new_tab = false;
 
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
             for (idx, tab) in self.search_tabs.iter().enumerate() {
                 let selected = idx == self.active_search_tab;
                 let (fill, stroke) = if selected {
                     (theme::BG_SELECTED, egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE))
                 } else {
-                    (theme::BG_SURFACE, egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                    (theme::BG_PANEL, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE))
                 };
                 egui::Frame::none()
                     .fill(fill)
                     .stroke(stroke)
                     .rounding(0.0)
-                    .inner_margin(egui::Margin::symmetric(8.0, 3.0))
+                    .inner_margin(egui::Margin::symmetric(6.0, 2.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if ui.selectable_label(selected, tab.title()).clicked() {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let icon_col = if selected { theme::ACCENT_SOFT } else { theme::TEXT_SECONDARY };
+                            let (icon_rect, icon_resp) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::click());
+                            if ui.is_rect_visible(icon_rect) {
+                                ui_icons::paint(ui, tab.tab_icon(), icon_rect.center(), icon_col);
+                            }
+                            let lbl_col = if selected { Color32::WHITE } else { theme::TEXT_SECONDARY };
+                            let lbl_resp = ui.add(
+                                egui::Label::new(RichText::new(tab.title()).color(lbl_col))
+                                    .sense(egui::Sense::click()),
+                            );
+                            if icon_resp.clicked() || lbl_resp.clicked() {
                                 switch_to = Some(idx);
                             }
-                            if self.search_tabs.len() > 1 {
-                                if ui
-                                    .small_button("×")
-                                    .on_hover_text("Close tab (Ctrl+W)")
-                                    .clicked()
-                                {
-                                    close_idx = Some(idx);
-                                }
+                            if self.search_tabs.len() > 1
+                                && ui_icons::mini_button(ui, Icon::Close, "Close tab (Ctrl+W)", true).clicked()
+                            {
+                                close_idx = Some(idx);
                             }
                         });
                     });
             }
 
-            if ui
-                .small_button("➕")
-                .on_hover_text("New Seeker Tab (Ctrl+T)")
-                .clicked()
-            {
+            if ui_icons::mini_button(ui, Icon::Plus, "New Seeker Tab (Ctrl+T)", true).clicked() {
                 add_new_tab = true;
             }
         });
@@ -66,9 +71,9 @@ impl HanapApp {
             self.open_new_explorer_tab(loc);
         }
 
-        ui.add_space(4.0);
+        ui.add_space(3.0);
 
-        // 2. Navigation Buttons + Breadcrumb Address Bar + Right Search Box
+        // 2. Navigation Buttons + Breadcrumb Address Bar + Right Search Box + Filter Menu
         let mut do_back = false;
         let mut do_fwd = false;
         let mut do_up = false;
@@ -80,30 +85,31 @@ impl HanapApp {
         let mut drop_target: Option<String> = None;
 
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
             let tab = &self.search_tabs[self.active_search_tab];
             let can_back = !tab.back_stack.is_empty();
             let can_fwd = !tab.forward_stack.is_empty();
             let can_up = tab.location != TabLocation::ThisPc;
 
             // Fixed order, always in the same place: Up, Back, Forward, Refresh.
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Up, "Up one level (Alt+Up)", can_up).clicked() {
+            if ui_icons::button(ui, Icon::Up, "Up one level (Alt+Up)", can_up).clicked() {
                 do_up = true;
             }
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Back, "Back (Alt+Left / Backspace)", can_back).clicked() {
+            if ui_icons::button(ui, Icon::Back, "Back (Alt+Left / Backspace)", can_back).clicked() {
                 do_back = true;
             }
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Forward, "Forward (Alt+Right)", can_fwd).clicked() {
+            if ui_icons::button(ui, Icon::Forward, "Forward (Alt+Right)", can_fwd).clicked() {
                 do_fwd = true;
             }
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Refresh, "Refresh (F5)", true).clicked() {
+            if ui_icons::button(ui, Icon::Refresh, "Refresh (F5)", true).clicked() {
                 do_refresh = true;
             }
 
             let total_rem = ui.available_width().max(260.0);
-            let search_w = (total_rem * 0.34).clamp(170.0, 340.0);
-            let addr_w = (total_rem - search_w - 60.0).max(160.0);
+            let search_w = (total_rem * 0.30).clamp(160.0, 310.0);
+            let addr_w = (total_rem - search_w - 72.0).max(160.0);
 
-            // Address Bar (Editable TextEdit with Autocomplete OR Clickable Breadcrumbs + ▸ Dropdowns)
+            // Address Bar (Editable TextEdit with Autocomplete OR Clickable Breadcrumbs + Dropdowns)
             let show_hidden = self.config.show_hidden_files;
             let sys_drives_snap = self.system_drives.clone();
             let tab_editing = self.search_tabs[self.active_search_tab].address_editing;
@@ -116,10 +122,17 @@ impl HanapApp {
                 }
 
                 let tab = &mut self.search_tabs[self.active_search_tab];
-                let resp = { let mut __r = ui.add(egui::TextEdit::singleline(&mut tab.address_input)
-                        .desired_width(addr_w)
-                        .hint_text(r"Type path (e.g. E:\Videos or This PC) — Tab to autocomplete"),
-                ); if crate::ui_icons::text_menu(&__r, &mut tab.address_input) { __r.mark_changed(); } __r };
+                let resp = {
+                    let mut __r = ui.add(
+                        egui::TextEdit::singleline(&mut tab.address_input)
+                            .desired_width(addr_w)
+                            .hint_text(r"Type path (e.g. E:\Videos or This PC) — Tab to autocomplete"),
+                    );
+                    if ui_icons::text_menu(&__r, &mut tab.address_input) {
+                        __r.mark_changed();
+                    }
+                    __r
+                };
                 if self.focus_address_once {
                     resp.request_focus();
                     self.focus_address_once = false;
@@ -187,19 +200,16 @@ impl HanapApp {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             if ui
-                                .add(egui::Button::new("🖥 This PC").frame(false))
+                                .add(egui::Button::new("This PC").frame(false))
                                 .clicked()
                             {
                                 nav_crumb = Some(TabLocation::ThisPc);
                             }
 
                             // Chevron dropdown right after This PC showing all drives
-                            crate::ui_icons::crumb_arrow(ui, |ui| {
+                            ui_icons::crumb_arrow(ui, |ui| {
                                 for drv in &sys_drives_snap {
-                                    if ui
-                                        .button(format!("{} {}", drv.kind.icon(), drv.display_name()))
-                                        .clicked()
-                                    {
+                                    if ui.button(drv.display_name()).clicked() {
                                         nav_crumb = Some(TabLocation::Folder(drv.root_path.clone()));
                                         ui.close_menu();
                                     }
@@ -237,7 +247,7 @@ impl HanapApp {
 
                                         let seg_id = ui.id().with(("crumb_dd", &seg_path));
                                         ui.push_id(seg_id, |ui| {
-                                            crate::ui_icons::crumb_arrow(ui, |ui| {
+                                            ui_icons::crumb_arrow(ui, |ui| {
                                                 let subs = self
                                                     .tree_children_cache
                                                     .entry(seg_path.clone())
@@ -260,10 +270,7 @@ impl HanapApp {
                                                             for (sub_name, sub_path) in
                                                                 subs.iter().take(120)
                                                             {
-                                                                let sr = ui.button(format!(
-                                                                    "📁 {}",
-                                                                    sub_name
-                                                                ));
+                                                                let sr = ui.button(sub_name);
                                                                 if sr.clicked() {
                                                                     nav_crumb = Some(
                                                                         TabLocation::Folder(
@@ -321,7 +328,14 @@ impl HanapApp {
                 }
             }
 
-            // Right Search Box
+            // Right Search Box + Filter Menu
+            let drive_codes: Vec<(String, bool)> = self
+                .config
+                .drives
+                .iter()
+                .map(|d| (extract_drive_label(Path::new(&d.root_path)), d.is_archive))
+                .collect();
+
             let tab = &mut self.search_tabs[self.active_search_tab];
             let hint = match &tab.location {
                 TabLocation::Folder(p) if !tab.search_all_drives => {
@@ -342,14 +356,88 @@ impl HanapApp {
                 s_resp.request_focus();
                 self.focus_search_once = false;
             }
-            if s_resp.changed() | crate::ui_icons::text_menu(&s_resp, &mut tab.query.text) {
+            if s_resp.changed() | ui_icons::text_menu(&s_resp, &mut tab.query.text) {
                 tab.dirty = true;
             }
-            if !tab.query.text.is_empty() && ui.small_button("×").on_hover_text("Clear search").clicked()
-            {
+            let has_search_text = !tab.query.text.is_empty();
+            if ui_icons::mini_button(ui, Icon::Close, "Clear search", has_search_text).clicked() {
                 tab.query.text.clear();
                 tab.dirty = true;
             }
+
+            ui_icons::menu_icon_id(ui, "search_filter_menu", Icon::Filter, "Search filters", false, |ui| {
+                ui.set_min_width(190.0);
+                if matches!(tab.location, TabLocation::Folder(_)) {
+                    ui.label(RichText::new("Scope").small().color(theme::TEXT_MUTED));
+                    if ui.selectable_label(!tab.search_all_drives, "Current Folder").clicked() {
+                        tab.search_all_drives = false;
+                        tab.dirty = true;
+                    }
+                    if ui.selectable_label(tab.search_all_drives, "All Indexed Drives").clicked() {
+                        tab.search_all_drives = true;
+                        tab.dirty = true;
+                    }
+                    ui.separator();
+                }
+
+                ui.label(RichText::new("Category").small().color(theme::TEXT_MUTED));
+                for cat in FileCategory::ALL_FILTERS {
+                    if ui
+                        .selectable_label(tab.query.category == cat, cat.label())
+                        .clicked()
+                    {
+                        tab.query.category = cat;
+                        tab.dirty = true;
+                    }
+                }
+
+                if !matches!(tab.location, TabLocation::ThisPc)
+                    && (!matches!(tab.location, TabLocation::Folder(_)) || tab.search_all_drives)
+                {
+                    ui.separator();
+                    ui.label(RichText::new("Drive").small().color(theme::TEXT_MUTED));
+                    if ui
+                        .selectable_label(tab.query.drive_filter.is_none(), "All Drives")
+                        .clicked()
+                    {
+                        tab.query.drive_filter = None;
+                        tab.dirty = true;
+                    }
+                    for (code, is_archive) in &drive_codes {
+                        let selected = tab.query.drive_filter.as_deref() == Some(code.as_str());
+                        let label = if *is_archive {
+                            format!("{} (Arch)", code)
+                        } else {
+                            code.clone()
+                        };
+                        if ui.selectable_label(selected, label).clicked() {
+                            tab.query.drive_filter = Some(code.clone());
+                            tab.dirty = true;
+                        }
+                    }
+                }
+
+                ui.separator();
+                ui.label(RichText::new("Quick tokens").small().color(theme::TEXT_MUTED));
+                for (label, token) in [
+                    ("MP4 files (ext:mp4)", "ext:mp4"),
+                    ("Videos (kind:video)", "kind:video"),
+                    ("Images (kind:image)", "kind:image"),
+                    ("Large >100 MB (size:>100mb)", "size:>100mb"),
+                    ("Modified Today (date:today)", "date:today"),
+                    ("Modified This Week (date:week)", "date:week"),
+                    ("Modified This Month (date:month)", "date:month"),
+                ] {
+                    if ui.button(label).clicked() {
+                        if !tab.query.text.is_empty() && !tab.query.text.ends_with(' ') {
+                            tab.query.text.push(' ');
+                        }
+                        tab.query.text.push_str(token);
+                        tab.dirty = true;
+                        ui.memory_mut(|m| m.close_popup());
+                    }
+                }
+            });
         });
 
         if let Some(dt) = drop_target {
@@ -399,98 +487,60 @@ impl HanapApp {
             }
         }
 
-        // 3. Search Filter Strip (visible when searching or in AllIndexed)
-        if self.search_tabs[self.active_search_tab].is_searching() {
-            ui.add_space(3.0);
-            ui.horizontal_wrapped(|ui| {
-                let drive_codes: Vec<(String, bool)> = self
-                    .config
-                    .drives
-                    .iter()
-                    .map(|d| (extract_drive_label(Path::new(&d.root_path)), d.is_archive))
-                    .collect();
-
-                let tab = &mut self.search_tabs[self.active_search_tab];
-
-                if matches!(tab.location, TabLocation::Folder(_)) {
-                    if ui
-                        .selectable_label(!tab.search_all_drives, "📁 Current Folder")
-                        .clicked()
-                    {
-                        tab.search_all_drives = false;
-                        tab.dirty = true;
-                    }
-                    if ui
-                        .selectable_label(tab.search_all_drives, "🖥 All Indexed Drives")
-                        .clicked()
-                    {
-                        tab.search_all_drives = true;
-                        tab.dirty = true;
-                    }
-                    ui.separator();
-                }
-
-                for cat in FileCategory::ALL_FILTERS {
-                    if ui
-                        .selectable_label(tab.query.category == cat, cat.label())
-                        .clicked()
-                    {
-                        tab.query.category = cat;
-                        tab.dirty = true;
-                    }
-                }
-
-                if !matches!(tab.location, TabLocation::ThisPc)
-                    && (!matches!(tab.location, TabLocation::Folder(_)) || tab.search_all_drives)
-                {
-                    ui.separator();
-                    if ui
-                        .selectable_label(tab.query.drive_filter.is_none(), "All Drives")
-                        .clicked()
-                    {
-                        tab.query.drive_filter = None;
-                        tab.dirty = true;
-                    }
-                    for (code, is_archive) in drive_codes {
-                        let selected = tab.query.drive_filter.as_deref() == Some(code.as_str());
-                        let label = if is_archive {
-                            format!("{} (Arch)", code)
+        // 3. Compact Active Filter Pills (only shown when actively filtering or searching in a folder)
+        {
+            let tab = &mut self.search_tabs[self.active_search_tab];
+            let has_cat = tab.query.category != FileCategory::All;
+            let has_drv = tab.query.drive_filter.is_some();
+            let in_folder_searching = tab.is_searching() && matches!(tab.location, TabLocation::Folder(_));
+            if has_cat || has_drv || in_folder_searching {
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if in_folder_searching {
+                        let scope_label = if tab.search_all_drives {
+                            "Scope: All Indexed Drives"
                         } else {
-                            code.clone()
+                            "Scope: Current Folder"
                         };
-                        if ui.selectable_label(selected, label).clicked() {
-                            tab.query.drive_filter = Some(code);
+                        if ui
+                            .selectable_label(tab.search_all_drives, scope_label)
+                            .on_hover_text("Click to toggle between current folder and all indexed drives")
+                            .clicked()
+                        {
+                            tab.search_all_drives = !tab.search_all_drives;
                             tab.dirty = true;
                         }
                     }
-                }
-
-                crate::ui_icons::menu_icon(ui, crate::ui_icons::Icon::Filter, "Filters", true, |ui| {
-                    for (label, token) in [
-                        ("MP4 files (ext:mp4)", "ext:mp4"),
-                        ("Videos (kind:video)", "kind:video"),
-                        ("Images (kind:image)", "kind:image"),
-                        ("Large >100 MB (size:>100mb)", "size:>100mb"),
-                        ("Modified Today (date:today)", "date:today"),
-                        ("Modified This Week (date:week)", "date:week"),
-                        ("Modified This Month (date:month)", "date:month"),
-                    ] {
-                        if ui.button(label).clicked() {
-                            if !tab.query.text.is_empty() && !tab.query.text.ends_with(' ') {
-                                tab.query.text.push(' ');
-                            }
-                            tab.query.text.push_str(token);
+                    if has_cat {
+                        let pill = format!("{} ×", tab.query.category.label());
+                        if ui
+                            .selectable_label(true, pill)
+                            .on_hover_text("Clear category filter")
+                            .clicked()
+                        {
+                            tab.query.category = FileCategory::All;
                             tab.dirty = true;
-                            ui.close_menu();
+                        }
+                    }
+                    if let Some(ref drv) = tab.query.drive_filter.clone() {
+                        let pill = format!("Drive {} ×", drv);
+                        if ui
+                            .selectable_label(true, pill)
+                            .on_hover_text("Clear drive filter")
+                            .clicked()
+                        {
+                            tab.query.drive_filter = None;
+                            tab.dirty = true;
                         }
                     }
                 });
-            });
+            }
         }
 
         ui.add_space(3.0);
 
-        // 4. Explorer Command & View Toolbar
+        // 4. Sleek Single-Line Icon Command & View Toolbar
         let mut config_changed = false;
         let mut pending_actions: Vec<ItemAction> = Vec::new();
         let mut create_folder_clicked = false;
@@ -510,36 +560,32 @@ impl HanapApp {
                     .cloned()
             });
         let has_selection = !selected_list.is_empty();
-        let can_paste = in_folder.is_some()
-            && !get_clipboard_files().is_empty();
+        let can_paste = in_folder.is_some() && !get_clipboard_files().is_empty();
 
-        ui.horizontal_wrapped(|ui| {
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::NewFolder, "Create new folder (Ctrl+Shift+N)", in_folder.is_some()).clicked()
-            {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+
+            // Core file actions (fixed positions; disabled buttons dim, never move or disappear)
+            if ui_icons::button(ui, Icon::NewFolder, "Create new folder (Ctrl+Shift+N)", in_folder.is_some()).clicked() {
                 create_folder_clicked = true;
             }
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Cut, "Cut (Ctrl+X)", has_selection).clicked()
-            {
+            if ui_icons::button(ui, Icon::Cut, "Cut (Ctrl+X)", has_selection).clicked() {
                 pending_actions.push(ItemAction::CutFiles(selected_list.clone()));
             }
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Copy, "Copy (Ctrl+C)", has_selection).clicked()
-            {
+            if ui_icons::button(ui, Icon::Copy, "Copy (Ctrl+C)", has_selection).clicked() {
                 pending_actions.push(ItemAction::CopyFiles(selected_list.clone()));
             }
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Paste, "Paste (Ctrl+V)", can_paste).clicked()
-            {
+            if ui_icons::button(ui, Icon::Paste, "Paste (Ctrl+V)", can_paste).clicked() {
                 if let Some(ref dir) = in_folder {
                     pending_actions.push(ItemAction::PasteInto(dir.clone()));
                 }
             }
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Rename, "Rename (F2)", primary_rec.is_some()).clicked()
-            {
+            if ui_icons::button(ui, Icon::Rename, "Rename (F2)", primary_rec.is_some()).clicked() {
                 if let Some(rec) = primary_rec.clone() {
                     pending_actions.push(ItemAction::BeginRename(rec));
                 }
             }
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Delete, "Move to Recycle Bin (Del)", has_selection).clicked()
-            {
+            if ui_icons::button(ui, Icon::Delete, "Move to Recycle Bin (Del)", has_selection).clicked() {
                 pending_actions.push(ItemAction::Trash(selected_list.clone()));
             }
 
@@ -548,75 +594,150 @@ impl HanapApp {
                 .map(|r| r.path.clone())
                 .or_else(|| self.selected_drive_root.clone())
                 .or_else(|| in_folder.clone());
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::Info, "Windows Properties (Alt+Enter)", prop_target.is_some()).clicked()
-            {
+            if ui_icons::button(ui, Icon::Info, "Windows Properties (Alt+Enter)", prop_target.is_some()).clicked() {
                 if let Some(p) = prop_target {
                     pending_actions.push(ItemAction::OpenProperties(p));
                 }
             }
 
-            ui.separator();
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::SelectAll, "Select all (Ctrl+A)", true).clicked() {
-                self.select_all_active();
-            }
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::SelectNone, "Select none (Esc)", has_selection).clicked() {
-                self.select_none_active();
-            }
-            if crate::ui_icons::button(ui, crate::ui_icons::Icon::InvertSelection, "Invert selection (Ctrl+I)", true).clicked() {
-                self.invert_selection_active();
-            }
-            ui.separator();
+            ui.add_space(6.0);
 
-            let prev_view = self.config.view_mode;
-            egui::ComboBox::from_label("View")
-                .selected_text(self.config.view_mode.label())
-                .show_ui(ui, |ui| {
-                    for vm in ViewMode::ALL {
-                        ui.selectable_value(&mut self.config.view_mode, vm, vm.label());
+            // Sort & Group consolidated icon menu
+            let sort_tip = {
+                let tab = &self.search_tabs[self.active_search_tab];
+                if self.config.group_by == GroupBy::None {
+                    format!(
+                        "Sort & Group ({} {})",
+                        tab.query.sort_field.label(),
+                        tab.query.sort_order.arrow()
+                    )
+                } else {
+                    format!(
+                        "Sort & Group ({} {}, Group: {})",
+                        tab.query.sort_field.label(),
+                        tab.query.sort_order.arrow(),
+                        self.config.group_by.label()
+                    )
+                }
+            };
+            ui_icons::menu_icon_id(ui, "toolbar_sort_group", Icon::Sort, &sort_tip, false, |ui| {
+                ui.set_min_width(175.0);
+                let tab = &mut self.search_tabs[self.active_search_tab];
+                ui.label(RichText::new("Sort by").small().color(theme::TEXT_MUTED));
+                for sf in ColumnId::ALL {
+                    if ui
+                        .selectable_value(&mut tab.query.sort_field, sf, sf.label())
+                        .changed()
+                    {
+                        tab.dirty = true;
                     }
-                });
-            if self.config.view_mode != prev_view {
-                config_changed = true;
-            }
-
-            if self.config.view_mode.is_icon_grid() {
-                let resp = ui.add(
-                    egui::Slider::new(&mut self.config.thumb_scale, 0.55..=2.2)
-                        .show_value(false)
-                        .text("Zoom"),
-                );
-                if resp.changed() {
+                }
+                ui.separator();
+                ui.label(RichText::new("Order").small().color(theme::TEXT_MUTED));
+                if ui
+                    .selectable_label(tab.query.sort_order == SortOrder::Asc, "Ascending ↑")
+                    .clicked()
+                {
+                    tab.query.sort_order = SortOrder::Asc;
+                    tab.dirty = true;
+                }
+                if ui
+                    .selectable_label(tab.query.sort_order == SortOrder::Desc, "Descending ↓")
+                    .clicked()
+                {
+                    tab.query.sort_order = SortOrder::Desc;
+                    tab.dirty = true;
+                }
+                ui.separator();
+                ui.label(RichText::new("Group by").small().color(theme::TEXT_MUTED));
+                let prev_group = self.config.group_by;
+                for gb in GroupBy::ALL {
+                    ui.selectable_value(&mut self.config.group_by, gb, gb.label());
+                }
+                if self.config.group_by != prev_group {
                     config_changed = true;
                 }
-            }
+            });
 
+            // View, Zoom, Columns, Hidden/Ext/Checkboxes consolidated icon menu
+            let view_tip = format!("View & Display ({})", self.config.view_mode.label());
             let mut autofit_all_toolbar = false;
-            if self.config.view_mode == ViewMode::Details {
-                crate::ui_icons::menu_icon(ui, crate::ui_icons::Icon::Columns, "Columns", false, |ui| {
-                    for col in &mut self.config.column_specs {
-                        if col.id == ColumnId::Name {
-                            continue;
-                        }
-                        if ui.checkbox(&mut col.visible, col.id.label()).changed() {
-                            config_changed = true;
-                        }
-                    }
+            ui_icons::menu_icon_id(ui, "toolbar_view_menu", Icon::View, &view_tip, false, |ui| {
+                ui.set_min_width(210.0);
+                ui.label(RichText::new("Layout").small().color(theme::TEXT_MUTED));
+                let prev_view = self.config.view_mode;
+                for vm in ViewMode::ALL {
+                    ui.selectable_value(&mut self.config.view_mode, vm, vm.label());
+                }
+                if self.config.view_mode != prev_view {
+                    config_changed = true;
+                }
+
+                if self.config.view_mode.is_icon_grid() {
                     ui.separator();
-                    if ui.button("↔ Size All Columns to Fit").clicked() {
-                        autofit_all_toolbar = true;
-                        ui.memory_mut(|m| m.close_popup());
-                    }
-                    if ui.button("⚙ More… (Choose Details)").clicked() {
-                        self.show_choose_details = true;
-                        ui.memory_mut(|m| m.close_popup());
-                    }
-                    if ui.button("↺ Reset Columns").clicked() {
-                        self.config.column_specs = default_column_specs();
+                    ui.label(RichText::new("Thumbnail zoom").small().color(theme::TEXT_MUTED));
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut self.config.thumb_scale, 0.55..=2.2)
+                                .show_value(false),
+                        )
+                        .changed()
+                    {
                         config_changed = true;
-                        ui.memory_mut(|m| m.close_popup());
                     }
-                });
-            }
+                }
+
+                if self.config.view_mode == ViewMode::Details {
+                    ui.separator();
+                    ui.menu_button("Columns", |ui| {
+                        for col in &mut self.config.column_specs {
+                            if col.id == ColumnId::Name {
+                                continue;
+                            }
+                            if ui.checkbox(&mut col.visible, col.id.label()).changed() {
+                                config_changed = true;
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Size All Columns to Fit").clicked() {
+                            autofit_all_toolbar = true;
+                            ui.close_menu();
+                        }
+                        if ui.button("More… (Choose Details)").clicked() {
+                            self.show_choose_details = true;
+                            ui.close_menu();
+                        }
+                        if ui.button("Reset Columns").clicked() {
+                            self.config.column_specs = default_column_specs();
+                            config_changed = true;
+                            ui.close_menu();
+                        }
+                    });
+                }
+
+                ui.separator();
+                ui.label(RichText::new("Show").small().color(theme::TEXT_MUTED));
+                if ui
+                    .checkbox(&mut self.config.show_hidden_files, "Hidden & system files")
+                    .changed()
+                {
+                    config_changed = true;
+                    self.tree_children_cache.clear();
+                    self.search_tabs[self.active_search_tab].dirty = true;
+                }
+                if ui
+                    .checkbox(&mut self.config.show_file_extensions, "File name extensions")
+                    .changed()
+                {
+                    config_changed = true;
+                }
+                if ui
+                    .checkbox(&mut self.config.show_item_checkboxes, "Item check boxes")
+                    .changed()
+                {
+                    config_changed = true;
+                }
+            });
             if autofit_all_toolbar {
                 let results = &self.search_tabs[self.active_search_tab].results;
                 for col in &mut self.config.column_specs {
@@ -627,79 +748,69 @@ impl HanapApp {
                 config_changed = true;
             }
 
-            let prev_group = self.config.group_by;
-            egui::ComboBox::from_label("Group")
-                .selected_text(self.config.group_by.label())
-                .show_ui(ui, |ui| {
-                    for gb in GroupBy::ALL {
-                        ui.selectable_value(&mut self.config.group_by, gb, gb.label());
-                    }
-                });
-            if self.config.group_by != prev_group {
-                config_changed = true;
-            }
-
-            let tab = &mut self.search_tabs[self.active_search_tab];
-            let prev_sort = tab.query.sort_field;
-            egui::ComboBox::from_label("Sort")
-                .selected_text(tab.query.sort_field.label())
-                .show_ui(ui, |ui| {
-                    for sf in ColumnId::ALL {
-                        ui.selectable_value(&mut tab.query.sort_field, sf, sf.label());
-                    }
-                });
-            if tab.query.sort_field != prev_sort {
-                tab.dirty = true;
-            }
-            if ui.button(tab.query.sort_order.arrow()).clicked() {
-                tab.query.sort_order = tab.query.sort_order.toggle();
-                tab.dirty = true;
-            }
-            let folder_now = tab.current_folder().map(|s| s.to_string());
+            // Per-folder own-view toggle
+            let folder_now = self.search_tabs[self.active_search_tab]
+                .current_folder()
+                .map(|s| s.to_string());
             self.ui_own_view_button(ui, folder_now.as_deref());
 
-            ui.separator();
+            // Selection & quick actions overflow menu (keeps Select All / None / Invert 1 click away)
+            ui_icons::menu_icon_id(ui, "toolbar_more_menu", Icon::More, "Selection & more", true, |ui| {
+                ui.set_min_width(175.0);
+                if ui.button("Select all  (Ctrl+A)").clicked() {
+                    self.select_all_active();
+                    ui.memory_mut(|m| m.close_popup());
+                }
+                if ui
+                    .add_enabled(has_selection, egui::Button::new("Select none  (Esc)"))
+                    .clicked()
+                {
+                    self.select_none_active();
+                    ui.memory_mut(|m| m.close_popup());
+                }
+                if ui.button("Invert selection  (Ctrl+I)").clicked() {
+                    self.invert_selection_active();
+                    ui.memory_mut(|m| m.close_popup());
+                }
+                ui.separator();
+                if ui.button("Quick Look  (Space)").clicked() {
+                    self.show_quick_look = !self.show_quick_look;
+                    ui.memory_mut(|m| m.close_popup());
+                }
+                if ui.button("Command Palette  (Ctrl+K)").clicked() {
+                    self.open_command_palette();
+                    ui.memory_mut(|m| m.close_popup());
+                }
+            });
 
-            if ui
-                .checkbox(&mut self.config.show_hidden_files, "Hidden")
-                .on_hover_text("Show hidden & system files")
-                .changed()
-            {
-                config_changed = true;
-                self.tree_children_cache.clear();
-                self.search_tabs[self.active_search_tab].dirty = true;
-            }
-            if ui
-                .checkbox(&mut self.config.show_file_extensions, "Ext")
-                .on_hover_text("Show file name extensions")
-                .changed()
-            {
-                config_changed = true;
-            }
-            if ui
-                .checkbox(&mut self.config.show_item_checkboxes, "Check")
-                .on_hover_text("Item check boxes")
-                .changed()
-            {
-                config_changed = true;
-            }
-
-            if ui
-                .selectable_label(self.config.show_nav_pane, "◧ Nav")
-                .on_hover_text("Toggle Navigation Pane")
+            // Right-aligned right-panel section toggles (Nav + Preview)
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if ui_icons::toggle_button(
+                    ui,
+                    Icon::PreviewPane,
+                    "Toggle Preview section (Alt+P)",
+                    true,
+                    self.config.show_preview_pane,
+                )
                 .clicked()
-            {
-                self.config.show_nav_pane = !self.config.show_nav_pane;
-                config_changed = true;
-            }
-            if ui
-                .selectable_label(self.config.show_preview_pane, "◫ Preview")
-                .on_hover_text("Toggle Preview Pane (Alt+P)")
+                {
+                    self.config.show_preview_pane = !self.config.show_preview_pane;
+                    config_changed = true;
+                }
+                if ui_icons::toggle_button(
+                    ui,
+                    Icon::NavPane,
+                    "Toggle Navigation sections (Quick Access & This PC)",
+                    true,
+                    self.config.show_nav_pane,
+                )
                 .clicked()
-            {
-                self.config.show_preview_pane = !self.config.show_preview_pane;
-                config_changed = true;
-            }
+                {
+                    self.config.show_nav_pane = !self.config.show_nav_pane;
+                    config_changed = true;
+                }
+            });
         });
 
         if config_changed {

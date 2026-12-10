@@ -1,4 +1,4 @@
-# Hanap 1.0.9 Guide
+# Hanap 1.0.10 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -8,7 +8,7 @@ Open it inside Hanap with F1 or the Guide tab. This file is generated from src/g
 
 Hanap is a fast file browser and search tool for Windows 10 and 11. Seeker browses folders, search finds files across your indexed drives in an instant.
 
-Hanap has four tabs along the top: Seeker (browse folders and drives), Duplicates (find exact copies), SQL Playground (practice SQL on your own file list) and Drives & Settings. The header shows the folder you are in, not the app name, and the window title follows it too. The left panel holds the Preview, Quick Access and the This PC tree. Everything you would click is a symbol button; hover any of them to see its name and shortcut.
+Hanap has five tabs along the top: Seeker (browse folders and drives), Duplicates (find exact copies), SQL Playground (practice SQL on your own file list), Drives & Settings, and Guide. The window title follows the folder you are in. A single right-hand panel holds Preview, Quick Access, and This PC (all collapsible and reorderable). Everything you click while browsing is a symbol button; hover any of them to see its name and shortcut.
 
 *Also searched as: what is this, overview, about*
 
@@ -74,15 +74,15 @@ Tabs keep their own history for Back and Forward and their own search. The plus 
 
 *Also searched as: new tab, close tab, multiple folders*
 
-## Left panel
+## Right panel
 
-### Left panel layout
+### Right panel layout
 
-From top to bottom: Preview, Quick Access, then This PC with your drives and folders. Click a section heading to fold it.
+One single panel on the right holding Preview, Quick Access, and This PC. Collapse any section or move them up and down.
 
-The right-hand panel is gone; everything lives on the left. Drag the panel edge to make it wider. Folded sections stay folded until you open them again. Alt+P shows or hides the Preview section.
+All three sections live together in one single right-hand panel: Preview on top by default, followed by Quick Access and This PC. Click any section title to fold it, or use the up and down arrows on each section header to reorder them however you like. Drag the panel edge to resize it. Alt+P toggles the Preview section, and the toolbar icons toggle Navigation and Preview.
 
-*Also searched as: side panel, sidebar, collapse, fold*
+*Also searched as: side panel, sidebar, left panel, collapse, fold, reorder, reposition*
 
 ### Preview
 
@@ -144,7 +144,7 @@ Drives & Settings, Folder Views, lists these folders. Tick Subfolders too to giv
 
 ### Select all, none, invert
 
-Select all (Ctrl+A), Select none (Esc) and Invert selection (Ctrl+I) are the three square buttons in the toolbar.
+Select all (Ctrl+A), Select none (Esc) and Invert selection (Ctrl+I) are available via shortcuts and the ••• menu in the toolbar.
 
 Click selects one item. Ctrl+click adds or removes items. Shift+click selects a range. Drag a box on empty space to select many (hold Ctrl or Shift to add). Turn on item check boxes in the View menu to select with ticks. Arrow keys move the selection; Enter opens it.
 
@@ -154,9 +154,9 @@ Click selects one item. Ctrl+click adds or removes items. Shift+click selects a 
 
 ### Toolbar buttons
 
-New folder, Cut, Copy, Paste, Rename, Delete and Properties are symbol buttons. Hover one to see its name and shortcut.
+New folder, Cut, Copy, Paste, Rename, Delete, Properties, Sort & Group, View & Display, Own-View, and Selection are compact symbol buttons.
 
-Buttons that cannot act right now are dimmed (for example Paste with nothing copied). Filters (funnel) adds ready-made search filters. Columns appears in Details view.
+Buttons that cannot act right now are dimmed and stay in place (for example Paste with nothing copied). Sort & Group combines sort field, direction, and grouping. View & Display holds the 8 layouts, thumbnail zoom, Columns (in Details view), and Hidden / Extensions / Checkboxes toggles. Filters (funnel) sits next to the search box.
 
 *Also searched as: buttons, commands, tool bar*
 
@@ -256,7 +256,9 @@ Make Hanap Default File Manager: folders and drives opened from other apps and s
 
 ### Keyboard shortcuts
 
-F1 Guide, Ctrl+F search, Ctrl+L or Alt+D address bar, Ctrl+T / Ctrl+W tabs, Alt+Left / Alt+Right / Alt+Up navigate, F5 refresh, F2 rename, Del recycle.
+F1 Guide, Ctrl+K Command Palette, Space Quick Look, Ctrl+F search, Ctrl+L or Alt+D address bar, Ctrl+T / Ctrl+W tabs, Alt+Left / Alt+Right / Alt+Up navigate, F5 refresh, F2 rename, Del recycle.
+
+Ctrl+K opens the Command Palette to jump to folders, drives, views, toggles, or SQL starter queries. Space opens Quick Look on the selected image, video preview, or text file (use arrow keys to step through files, Space or Esc to close).
 
 Ctrl+A select all, Ctrl+I invert selection, Esc clear selection, Ctrl+C / Ctrl+X / Ctrl+V copy, cut, paste, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+Shift+N new folder, Shift+Del permanent delete, Alt+Enter properties, Alt+P preview, Ctrl+Shift+1 to 8 views, Ctrl + mouse wheel zoom, Backspace back, Enter open.
 

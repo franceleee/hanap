@@ -37,6 +37,49 @@ fn default_sort_order() -> SortOrder {
     SortOrder::Desc
 }
 
+/// The three sections inside the single right-side panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SidebarSection {
+    Preview,
+    QuickAccess,
+    ThisPc,
+}
+
+impl SidebarSection {
+    pub const ALL: [SidebarSection; 3] = [
+        SidebarSection::Preview,
+        SidebarSection::QuickAccess,
+        SidebarSection::ThisPc,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Preview => "Preview",
+            Self::QuickAccess => "Quick Access",
+            Self::ThisPc => "This PC",
+        }
+    }
+}
+
+pub fn default_sidebar_order() -> Vec<SidebarSection> {
+    SidebarSection::ALL.to_vec()
+}
+
+pub fn normalize_sidebar_order(order: &mut Vec<SidebarSection>) {
+    let mut clean = Vec::with_capacity(3);
+    for &sec in order.iter() {
+        if !clean.contains(&sec) {
+            clean.push(sec);
+        }
+    }
+    for sec in SidebarSection::ALL {
+        if !clean.contains(&sec) {
+            clean.push(sec);
+        }
+    }
+    *order = clean;
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     /// Where Hanap stores its SQLite database and thumbnail cache.
@@ -49,12 +92,15 @@ pub struct AppConfig {
     pub drives: Vec<DriveConfig>,
     /// Default view mode in the Search tab.
     pub view_mode: ViewMode,
-    /// Show or hide the Windows-style right Preview Pane (Alt+P).
+    /// Show or hide the right-side Preview section (Alt+P).
     #[serde(default = "default_true")]
     pub show_preview_pane: bool,
-    /// Show or hide the Windows-style left Navigation Pane.
+    /// Show or hide the right-side Navigation sections (Quick Access & This PC).
     #[serde(default = "default_true")]
     pub show_nav_pane: bool,
+    /// Display order of the three sections inside the right panel.
+    #[serde(default = "default_sidebar_order")]
+    pub sidebar_order: Vec<SidebarSection>,
     /// Show hidden and system files while browsing folders.
     #[serde(default)]
     pub show_hidden_files: bool,
@@ -158,6 +204,7 @@ impl Default for AppConfig {
             view_mode: ViewMode::Details,
             show_preview_pane: true,
             show_nav_pane: true,
+            sidebar_order: default_sidebar_order(),
             show_hidden_files: false,
             show_file_extensions: true,
             show_item_checkboxes: false,
@@ -271,6 +318,7 @@ impl AppConfig {
         if let Ok(raw) = fs::read_to_string(&path) {
             if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&raw) {
                 normalize_column_specs(&mut cfg.column_specs);
+                normalize_sidebar_order(&mut cfg.sidebar_order);
                 return cfg;
             }
         }

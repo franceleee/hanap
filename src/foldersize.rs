@@ -326,6 +326,14 @@ impl FolderSizes {
         self.results.get(wanted)
     }
 
+    /// Cached total bytes for a folder path (if already counted or loaded from the index).
+    pub fn cached_bytes(&self, path: &str) -> Option<u64> {
+        self.results
+            .iter()
+            .find(|(w, _)| w.path.eq_ignore_ascii_case(path))
+            .and_then(|(_, r)| r.totals().map(|t| t.bytes))
+    }
+
     pub fn partial(&self, wanted: &Wanted) -> Option<Totals> {
         self.partial.get(&wanted.path).copied()
     }

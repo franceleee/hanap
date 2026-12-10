@@ -435,6 +435,11 @@ impl HanapApp {
                 }
                 let text = if col.id == ColumnId::Name {
                     format!("{} {}", category_icon(&rec.category), disp_name)
+                } else if col.id == ColumnId::Size && rec.is_dir {
+                    self.folder_sizes
+                        .cached_bytes(&rec.path)
+                        .map(|b| format_bytes(b as i64))
+                        .unwrap_or_else(|| "—".to_string())
                 } else {
                     let max_chars = ((col_w / 5.0) as usize).max(16);
                     format_column_cell(rec, col.id, max_chars)

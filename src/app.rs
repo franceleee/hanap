@@ -66,6 +66,7 @@ mod live_search;
 mod columns;
 mod item_menu;
 mod folder_views;
+mod overlays;
 use live_search::*;
 use columns::*;
 use item_menu::*;
@@ -197,22 +198,40 @@ impl ExplorerTabState {
         self.dirty = true;
     }
 
-    fn title(&self) -> String {
+    fn tab_icon(&self) -> crate::ui_icons::Icon {
         if !self.query.text.trim().is_empty() {
-            return format!("🔍 \"{}\"", truncate_str(self.query.text.trim(), 16));
+            return crate::ui_icons::Icon::Search;
         }
         match &self.location {
-            TabLocation::ThisPc => "🖥 This PC".to_string(),
-            TabLocation::AllIndexed => "⭐ All Indexed".to_string(),
+            TabLocation::ThisPc => crate::ui_icons::Icon::ThisPc,
+            TabLocation::AllIndexed => crate::ui_icons::Icon::Star,
             TabLocation::Folder(folder) => {
                 let trimmed = folder.trim().trim_end_matches(['\\', '/']);
                 if trimmed.len() == 2 && trimmed.ends_with(':') {
-                    format!("💾 {}\\", trimmed)
+                    crate::ui_icons::Icon::Drive
+                } else {
+                    crate::ui_icons::Icon::Folder
+                }
+            }
+        }
+    }
+
+    fn title(&self) -> String {
+        if !self.query.text.trim().is_empty() {
+            return format!("\"{}\"", truncate_str(self.query.text.trim(), 16));
+        }
+        match &self.location {
+            TabLocation::ThisPc => "This PC".to_string(),
+            TabLocation::AllIndexed => "All Indexed".to_string(),
+            TabLocation::Folder(folder) => {
+                let trimmed = folder.trim().trim_end_matches(['\\', '/']);
+                if trimmed.len() == 2 && trimmed.ends_with(':') {
+                    format!("{}\\", trimmed)
                 } else if let Some(last) = Path::new(trimmed).file_name().and_then(|s| s.to_str())
                 {
-                    format!("📁 {}", truncate_str(last, 18))
+                    truncate_str(last, 18)
                 } else {
-                    format!("📁 {}", truncate_str(folder, 18))
+                    truncate_str(folder, 18)
                 }
             }
         }
@@ -408,6 +427,13 @@ pub struct HanapApp {
     // Windows "Choose Details" column editor modal
     show_choose_details: bool,
     choose_details_selected: usize,
+
+    // Floating overlays: Quick Look (Space) & Command Palette (Ctrl+K)
+    show_quick_look: bool,
+    show_command_palette: bool,
+    command_palette_query: String,
+    command_palette_focus: bool,
+    command_palette_selected: usize,
 }
 
 impl HanapApp {
@@ -553,6 +579,11 @@ impl HanapApp {
             flourish: SeasonalFlourish::new(),
             show_choose_details: false,
             choose_details_selected: 0,
+            show_quick_look: false,
+            show_command_palette: false,
+            command_palette_query: String::new(),
+            command_palette_focus: false,
+            command_palette_selected: 0,
         };
 
         app.video_batch_speed
@@ -798,7 +829,18 @@ impl eframe::App for HanapApp {
 
         let modal_open = self.transfer_conflict.is_some()
             || self.confirm_perm_delete.is_some()
-            || self.show_choose_details;
+            || self.show_choose_details
+            || self.show_command_palette
+            || self.show_quick_look;
+
+        // Ctrl+K opens or closes the Command Palette from anywhere.
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::K)) {
+            if self.show_command_palette {
+                self.show_command_palette = false;
+            } else {
+                self.open_command_palette();
+            }
+        }
 
         // Global app keyboard shortcuts (Windows Explorer style)
         if !modal_open {
@@ -901,78 +943,85 @@ impl eframe::App for HanapApp {
             }
         }
 
-        // Top Navigation Bar
+        // Slim Top Navigation Bar (clean vector mode tabs + Command Palette button)
         egui::TopBottomPanel::top("top_nav")
             .frame(
                 egui::Frame::none()
                     .fill(theme::BG_PANEL)
-                    .inner_margin(egui::Margin::symmetric(12.0, 8.0))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
+                    .inner_margin(egui::Margin::symmetric(10.0, 4.0))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let (hdr_name, hdr_path) = self.header_location();
-                    let name_resp = ui.label(theme::semibold(hdr_name.clone(), 18.0).color(theme::ACCENT));
-                    if !hdr_path.is_empty() {
-                        crate::ui_icons::copy_menu(&name_resp, &[("folder path", &hdr_path)]);
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if crate::ui_icons::icon_row(
+                        ui,
+                        crate::ui_icons::Icon::Folder,
+                        "Seeker",
+                        self.active_tab == ActiveTab::Explorer,
+                    )
+                    .clicked()
+                    {
+                        self.active_tab = ActiveTab::Explorer;
                     }
-                    name_resp
-                        .on_hover_text(if hdr_path.is_empty() { hdr_name.as_str() } else { hdr_path.as_str() });
-                    if !hdr_path.is_empty() {
-                        let path_resp = ui.label(
-                            RichText::new(truncate_str(&hdr_path, 60))
-                                .small()
-                                .color(theme::TEXT_MUTED),
-                        );
-                        crate::ui_icons::copy_menu(&path_resp, &[("folder path", &hdr_path)]);
+                    let dup_label = if self.duplicate_groups.is_empty() {
+                        "Duplicates".to_string()
+                    } else {
+                        format!("Duplicates ({})", self.duplicate_groups.len())
+                    };
+                    if crate::ui_icons::icon_row(
+                        ui,
+                        crate::ui_icons::Icon::Duplicates,
+                        &dup_label,
+                        self.active_tab == ActiveTab::Duplicates,
+                    )
+                    .clicked()
+                    {
+                        self.active_tab = ActiveTab::Duplicates;
                     }
-                    ui.separator();
-
-                    ui.selectable_value(&mut self.active_tab, ActiveTab::Explorer, "📁 Seeker");
-                    ui.selectable_value(
-                        &mut self.active_tab,
-                        ActiveTab::Duplicates,
-                        format!("♊ Duplicates ({})", self.duplicate_groups.len()),
-                    );
-                    ui.selectable_value(
-                        &mut self.active_tab,
-                        ActiveTab::SqlPlayground,
-                        "🗄 SQL Playground",
-                    );
-                    ui.selectable_value(
-                        &mut self.active_tab,
-                        ActiveTab::DrivesAndSettings,
-                        "⚙ Drives & Settings",
-                    );
-                    ui.selectable_value(&mut self.active_tab, ActiveTab::Guide, "📖 Guide")
-                        .on_hover_text("Guide (F1)");
+                    if crate::ui_icons::icon_row(
+                        ui,
+                        crate::ui_icons::Icon::Sql,
+                        "SQL Playground",
+                        self.active_tab == ActiveTab::SqlPlayground,
+                    )
+                    .clicked()
+                    {
+                        self.active_tab = ActiveTab::SqlPlayground;
+                    }
+                    if crate::ui_icons::icon_row(
+                        ui,
+                        crate::ui_icons::Icon::Settings,
+                        "Drives & Settings",
+                        self.active_tab == ActiveTab::DrivesAndSettings,
+                    )
+                    .clicked()
+                    {
+                        self.active_tab = ActiveTab::DrivesAndSettings;
+                    }
+                    if crate::ui_icons::icon_row(
+                        ui,
+                        crate::ui_icons::Icon::Guide,
+                        "Guide",
+                        self.active_tab == ActiveTab::Guide,
+                    )
+                    .on_hover_text("Guide (F1)")
+                    .clicked()
+                    {
+                        self.active_tab = ActiveTab::Guide;
+                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let prev_flourish = self.config.flourish_mode;
-                        egui::ComboBox::from_label("✨")
-                            .selected_text(self.config.flourish_mode.label())
-                            .show_ui(ui, |ui| {
-                                for m in FlourishMode::ALL {
-                                    ui.selectable_value(
-                                        &mut self.config.flourish_mode,
-                                        m,
-                                        m.label(),
-                                    );
-                                }
-                            });
-                        if self.config.flourish_mode != prev_flourish {
-                            let _ = self.config.save();
+                        if crate::ui_icons::button(
+                            ui,
+                            crate::ui_icons::Icon::CommandPalette,
+                            "Command Palette (Ctrl+K)",
+                            true,
+                        )
+                        .clicked()
+                        {
+                            self.open_command_palette();
                         }
-
-                        ui.separator();
-                        ui.label(
-                            RichText::new(format!(
-                                "{} files  |  {} videos",
-                                self.total_files, self.total_videos
-                            ))
-                            .small()
-                            .color(theme::TEXT_SECONDARY),
-                        );
                     });
                 });
             });
@@ -1016,7 +1065,11 @@ impl eframe::App for HanapApp {
                         } else {
                             format!("{} items", item_count)
                         };
-                        ui.label(RichText::new(summary).small().color(theme::TEXT_SECONDARY));
+                        ui.label(RichText::new(summary).small().color(theme::TEXT_SECONDARY))
+                            .on_hover_text(format!(
+                                "Indexed total: {} files | {} videos",
+                                self.total_files, self.total_videos
+                            ));
                         ui.separator();
                     }
 
@@ -1228,7 +1281,13 @@ impl eframe::App for HanapApp {
         // Paint lightweight seasonal flourish on top (non-interactive, 0% CPU when Off)
         self.flourish.paint(ctx, self.config.flourish_mode);
 
-        // Modals
+        // Modals & Overlays
+        if self.show_quick_look {
+            self.ui_quick_look_overlay(ctx);
+        }
+        if self.show_command_palette {
+            self.ui_command_palette(ctx);
+        }
         if self.show_choose_details {
             self.ui_choose_details_dialog(ctx);
         }
@@ -1252,20 +1311,21 @@ impl HanapApp {
     fn ui_explorer_tab(&mut self, ctx: &Context) {
         let modal_open = self.transfer_conflict.is_some()
             || self.confirm_perm_delete.is_some()
-            || self.show_choose_details;
+            || self.show_choose_details
+            || self.show_command_palette
+            || self.show_quick_look;
 
         if !modal_open && self.inline_rename.is_none() {
             self.handle_explorer_shortcuts(ctx);
         }
 
-        // Left Navigation Pane (Quick Access + This PC Drive/Folder Tree)
-        // The left panel also carries the Preview, so it stays when either is on.
+        // Single Right Side Panel (Preview, Quick Access, This PC — collapsible & reorderable)
         if self.config.show_nav_pane || self.config.show_preview_pane {
-            egui::SidePanel::left("explorer_nav_pane")
+            egui::SidePanel::right("explorer_nav_pane")
                 .resizable(true)
                 .default_width(300.0)
-                .min_width(200.0)
-                .max_width(520.0)
+                .min_width(210.0)
+                .max_width(540.0)
                 .show(ctx, |ui| {
                     self.ui_nav_pane(ui);
                 });
