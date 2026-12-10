@@ -2,7 +2,11 @@
 
 Shared record for every AI that touches this code. Add a dated line per change set, newest first.
 
+## Version (Franz, 2026-12-09)
+- Every push carries its branch's version: Cargo.toml `version` and Cargo.lock's `hanap` version set to the numbered branch (for example 1.0.8). The window title, Guide and GUIDE.md show it.
+
 ## Log
+- 2026-12-09 [Claude] 1.0.8: version set to 1.0.8 (Cargo.toml was left at 1.0.5 in 1.0.6 and 1.0.7); the version rule above added. No code changed.
 - 2026-12-09 [Claude] 1.0.7: app.rs (8,454 lines) split into 17 files in src/app/ with every line unchanged; app.rs now 1,345 lines. No behavior change. Tests: 15 passed, 0 failed, 1 ignored (same as before).
 - 2026-12-09 [Claude] 1.0.6: Hanap runs at Above Normal priority so it stays usable while another program saturates the CPU; video preview frames are decoded on the NVIDIA GPU (ffmpeg -hwaccel cuda) with automatic fallback to the CPU (remembered after the first failure).
 - 2026-12-08 [Claude] 1.0.4: copy and paste. Ctrl+C/X/V and Shift+Del in Seeker now work (egui-winit swallows those key presses); cut/copy interoperates with Explorer; Paste follows the Windows clipboard; pasting onto itself can no longer Replace-delete the source; right-click Copy on displayed text. Open audit: HANDOFF.md.
