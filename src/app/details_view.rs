@@ -265,6 +265,7 @@ impl HanapApp {
                             &self.search_tabs[self.active_search_tab].results,
                             self.config.group_by,
                         );
+                        let group_by = self.config.group_by;
                         ui.push_id("details_grouped_scroll", |ui| {
                             let mut scroll =
                                 egui::ScrollArea::vertical().auto_shrink([false, false]);
@@ -281,10 +282,13 @@ impl HanapApp {
                                 for (group_name, indices) in groups {
                                     let header =
                                         format!("{} ({})", group_name, indices.len());
-                                    egui::CollapsingHeader::new(
+                                    let fold_key = group_fold_key(group_by, &group_name);
+                                    let fold_open = self.config.is_section_open(&fold_key, true);
+                                    let fold = egui::CollapsingHeader::new(
                                         RichText::new(header).strong(),
                                     )
-                                    .default_open(true)
+                                    .id_salt(&fold_key)
+                                    .open(Some(fold_open))
                                     .show(ui, |ui| {
                                         for idx in indices {
                                             let rec = self.search_tabs
@@ -316,6 +320,10 @@ impl HanapApp {
                                             );
                                         }
                                     });
+                                    if fold.header_response.clicked() {
+                                        self.config.remember_section(&fold_key, !fold_open);
+                                        ui.ctx().request_repaint();
+                                    }
                                 }
                             });
                             scroll_out_metrics =

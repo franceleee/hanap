@@ -58,6 +58,12 @@ impl HanapApp {
                             header_id,
                             true,
                         );
+                        let fold_key = format!("sidebar:{}", section.label());
+                        let want_open = self.config.is_section_open(&fold_key, true);
+                        if state.is_open() != want_open {
+                            state.set_open(want_open);
+                        }
+                        let mut fold_clicked = false;
 
                         ui.horizontal(|ui| {
                             let arrow = if state.is_open() { "▾" } else { "▸" };
@@ -71,6 +77,7 @@ impl HanapApp {
                             );
                             if hdr_resp.clicked() {
                                 state.toggle(ui);
+                                fold_clicked = true;
                             }
 
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -97,6 +104,10 @@ impl HanapApp {
                                 }
                             });
                         });
+
+                        if fold_clicked {
+                            self.config.remember_section(&fold_key, state.is_open());
+                        }
 
                         state.show_body_unindented(ui, |ui| {
                             ui.add_space(2.0);
@@ -291,6 +302,7 @@ impl HanapApp {
         }
 
         let mut toggle_expand: Option<String> = None;
+        let mut load_children: Vec<String> = Vec::new();
         for (root_path, label, usage_ratio) in root_items {
             self.render_tree_node(
                 ui,
@@ -305,12 +317,24 @@ impl HanapApp {
                 nav_target,
                 new_tab_target,
                 &mut toggle_expand,
+                &mut load_children,
             );
+        }
+
+        // Unfolded folders drawn without their subfolders listed yet (remembered from last
+        // time, or the list was cleared by a refresh): list them now, show them next frame.
+        if !load_children.is_empty() {
+            for path in load_children {
+                let subs = list_subdirectories(Path::new(&path), self.config.show_hidden_files);
+                self.tree_children_cache.insert(path, subs);
+            }
+            ui.ctx().request_repaint();
         }
 
         if let Some(path) = toggle_expand {
             if self.tree_expanded.contains(&path) {
                 self.tree_expanded.remove(&path);
+                self.remember_tree_expanded();
             } else {
                 self.tree_expanded.insert(path.clone());
                 if !self.tree_children_cache.contains_key(&path) {
@@ -318,8 +342,17 @@ impl HanapApp {
                         list_subdirectories(Path::new(&path), self.config.show_hidden_files);
                     self.tree_children_cache.insert(path, subs);
                 }
+                self.remember_tree_expanded();
             }
         }
+    }
+
+    /// Saves which tree folders are unfolded so they open the same way next time.
+    fn remember_tree_expanded(&mut self) {
+        let mut list: Vec<String> = self.tree_expanded.iter().cloned().collect();
+        list.sort();
+        self.config.tree_expanded = list;
+        let _ = self.config.save();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -337,6 +370,7 @@ impl HanapApp {
         nav_target: &mut Option<TabLocation>,
         new_tab_target: &mut Option<TabLocation>,
         toggle_expand: &mut Option<String>,
+        load_children: &mut Vec<String>,
     ) {
         if depth > 6 {
             return;
@@ -411,6 +445,9 @@ impl HanapApp {
         }
 
         if expanded {
+            if !self.tree_children_cache.contains_key(path) {
+                load_children.push(path.to_string());
+            }
             if let Some(children) = self.tree_children_cache.get(path) {
                 for (child_name, child_path) in children.iter().take(120) {
                     self.render_tree_node(
@@ -426,6 +463,7 @@ impl HanapApp {
                         nav_target,
                         new_tab_target,
                         toggle_expand,
+                        load_children,
                     );
                 }
             }

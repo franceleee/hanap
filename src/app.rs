@@ -445,6 +445,7 @@ impl HanapApp {
         theme::configure_fonts(&cc.egui_ctx);
 
         let config = AppConfig::load();
+        let tree_expanded: HashSet<String> = config.tree_expanded.iter().cloned().collect();
         theme::apply_theme(&cc.egui_ctx, config.ui_font_size);
         let _ = config.ensure_data_dirs();
 
@@ -511,7 +512,7 @@ impl HanapApp {
             system_drives,
             known_folders,
             selected_drive_root: None,
-            tree_expanded: HashSet::new(),
+            tree_expanded,
             tree_children_cache: HashMap::new(),
             clipboard_paths: Vec::new(),
             clipboard_is_cut: false,
@@ -763,8 +764,10 @@ impl HanapApp {
         let title = format!("Excluded folders ({})", self.config.duplicate_excluded_folders.len());
         let mut add = false;
         let mut remove: Option<usize> = None;
-        egui::CollapsingHeader::new(title)
+        let fold_open = self.config.is_section_open("dup_excluded", false);
+        let fold = egui::CollapsingHeader::new(title)
             .id_salt("dup_excluded")
+            .open(Some(fold_open))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let resp = ui.add(
@@ -795,6 +798,10 @@ impl HanapApp {
                     }
                 });
             });
+        if fold.header_response.clicked() {
+            self.config.remember_section("dup_excluded", !fold_open);
+            ui.ctx().request_repaint();
+        }
         if add {
             let folder = std::mem::take(&mut self.dup_exclude_input);
             self.exclude_from_duplicates(&folder);
@@ -809,6 +816,12 @@ impl HanapApp {
         }
     }
 
+}
+
+/// Name a file group's open/closed state is saved under (config.section_open).
+/// The count is left out so a group stays folded when files come and go.
+fn group_fold_key(group_by: GroupBy, name: &str) -> String {
+    format!("group:{:?}:{}", group_by, name)
 }
 
 impl eframe::App for HanapApp {

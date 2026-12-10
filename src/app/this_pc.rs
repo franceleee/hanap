@@ -48,14 +48,16 @@ impl HanapApp {
                     // 1. Folders section (plus Recycle Bin)
                     let mut open_recycle = false;
                     if !known.is_empty() || cfg!(windows) {
-                        egui::CollapsingHeader::new(
+                        let folders_open = self.config.is_section_open("thispc:folders", true);
+                        let fold = egui::CollapsingHeader::new(
                             RichText::new(format!(
                                 "Folders ({})",
                                 known.len() + usize::from(cfg!(windows))
                             ))
                             .strong(),
                         )
-                        .default_open(true)
+                        .id_salt("thispc:folders")
+                        .open(Some(folders_open))
                         .show(ui, |ui| {
                             let card_w = 210.0;
                             let cols = ((ui.available_width() / (card_w + 10.0)).floor() as usize).max(1);
@@ -180,6 +182,10 @@ impl HanapApp {
                                 });
                             }
                         });
+                        if fold.header_response.clicked() {
+                            self.config.remember_section("thispc:folders", !folders_open);
+                            ui.ctx().request_repaint();
+                        }
                     }
                     if open_recycle {
                         if let Err(e) = open_recycle_bin() {
@@ -191,10 +197,12 @@ impl HanapApp {
 
                     // 2. Devices and drives section
                     let total_drives = sys_drives.len() + offline_configs.len();
-                    egui::CollapsingHeader::new(
+                    let drives_open = self.config.is_section_open("thispc:drives", true);
+                    let fold = egui::CollapsingHeader::new(
                         RichText::new(format!("Devices and drives ({})", total_drives)).strong(),
                     )
-                    .default_open(true)
+                    .id_salt("thispc:drives")
+                    .open(Some(drives_open))
                     .show(ui, |ui| {
                         let card_w = 275.0;
                         let cols = ((ui.available_width() / (card_w + 10.0)).floor() as usize).max(1);
@@ -448,6 +456,10 @@ impl HanapApp {
                             });
                         }
                     });
+                    if fold.header_response.clicked() {
+                        self.config.remember_section("thispc:drives", !drives_open);
+                        ui.ctx().request_repaint();
+                    }
                 });
         });
 

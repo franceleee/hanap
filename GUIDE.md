@@ -1,4 +1,4 @@
-# Hanap 1.0.10 Guide
+# Hanap 1.0.11 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -82,7 +82,9 @@ One single panel on the right holding Preview, Quick Access, and This PC. Collap
 
 All three sections live together in one single right-hand panel: Preview on top by default, followed by Quick Access and This PC. Click any section title to fold it, or use the up and down arrows on each section header to reorder them however you like. Drag the panel edge to resize it. Alt+P toggles the Preview section, and the toolbar icons toggle Navigation and Preview.
 
-*Also searched as: side panel, sidebar, left panel, collapse, fold, reorder, reposition*
+Hanap remembers what you fold and unfold: the panel sections, the folders you unfolded in the This PC tree, the Folders and Devices and drives groups on the This PC page, file groups (for example Today or Videos when you group by date or type) and Excluded folders in Duplicates. They stay that way when you come back, also after closing Hanap.
+
+*Also searched as: side panel, sidebar, left panel, collapse, fold, reorder, reposition, remember open, stay open, expand, unfold*
 
 ### Preview
 
@@ -106,7 +108,7 @@ Right-click a folder and choose Pin to Quick Access to add it here; right-click 
 
 Your drives and their folders as a tree. Click to open, use the arrows to unfold.
 
-Offline drives you configured still show so you can see their indexed files. Drag files onto a folder in the tree to move them.
+Offline drives you configured still show so you can see their indexed files. Drag files onto a folder in the tree to move them. Folders you unfold stay unfolded next time you open Hanap.
 
 *Also searched as: drives, tree, navigation pane*
 
@@ -116,7 +118,7 @@ Offline drives you configured still show so you can see their indexed files. Dra
 
 Eight views: Extra large, Large, Medium and Small icons, List, Details, Tiles and Content. Pick one from View, or press Ctrl+Shift+1 to 8.
 
-Details shows columns you can sort, resize and choose (Columns button). Icon views show pictures and video frames as thumbnails. Group lets you group by type, date, size and more. Right-click empty space for the same View, Sort and Group menus.
+Details shows columns you can sort, resize and choose (Columns button). Icon views show pictures and video frames as thumbnails. Group lets you group by type, date, size and more; a group you fold stays folded until you open it again. Right-click empty space for the same View, Sort and Group menus.
 
 *Also searched as: change view, list view, details view, thumbnails*
 

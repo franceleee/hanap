@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -153,6 +154,14 @@ pub struct AppConfig {
     /// How hard the background video preview scan works (Gentle by default).
     #[serde(default)]
     pub preview_scan_speed: PreviewScanSpeed,
+    /// Open (true) or folded (false) folding sections, by name: right panel sections
+    /// ("sidebar:<label>"), This PC groups, file groups ("group:<GroupBy>:<name>") and
+    /// Duplicates' excluded folders. A section not listed uses its own default.
+    #[serde(default)]
+    pub section_open: BTreeMap<String, bool>,
+    /// Folders unfolded in the right panel's This PC tree.
+    #[serde(default)]
+    pub tree_expanded: Vec<String>,
 }
 
 /// Background video preview scan speed. Gentle keeps Hanap and the PC responsive while it runs.
@@ -222,6 +231,8 @@ impl Default for AppConfig {
             duplicate_min_kb: 100,
             duplicate_excluded_folders: Vec::new(),
             preview_scan_speed: PreviewScanSpeed::Gentle,
+            section_open: BTreeMap::new(),
+            tree_expanded: Vec::new(),
             ignored_folder_names: vec![
                 "$Recycle.Bin".to_string(),
                 "System Volume Information".to_string(),
@@ -351,6 +362,17 @@ impl AppConfig {
         .map_err(|e| e.to_string())
     }
 
+    /// Whether the folding section `key` is open; `default` until it has been clicked.
+    pub fn is_section_open(&self, key: &str, default: bool) -> bool {
+        self.section_open.get(key).copied().unwrap_or(default)
+    }
+
+    /// Remembers a folding section's state and saves the config.
+    pub fn remember_section(&mut self, key: &str, open: bool) {
+        self.section_open.insert(key.to_string(), open);
+        let _ = self.save();
+    }
+
     pub fn db_path(&self) -> PathBuf {
         PathBuf::from(&self.data_dir).join("hanap.db")
     }
@@ -363,5 +385,24 @@ impl AppConfig {
         fs::create_dir_all(&self.data_dir).map_err(|e| e.to_string())?;
         fs::create_dir_all(self.thumbs_dir()).map_err(|e| e.to_string())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folded_sections_are_remembered() {
+        let mut cfg = AppConfig::default();
+        assert!(cfg.is_section_open("sidebar:Preview", true));
+        assert!(!cfg.is_section_open("dup_excluded", false));
+        cfg.section_open.insert("sidebar:Preview".into(), false);
+        cfg.section_open.insert("dup_excluded".into(), true);
+        cfg.tree_expanded = vec![r"D:\\Videos".into()];
+        let back: AppConfig = serde_json::from_str(&cfg.disk_json().unwrap()).unwrap();
+        assert!(!back.is_section_open("sidebar:Preview", true));
+        assert!(back.is_section_open("dup_excluded", false));
+        assert_eq!(back.tree_expanded, cfg.tree_expanded);
     }
 }

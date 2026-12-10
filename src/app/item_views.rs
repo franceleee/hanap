@@ -671,6 +671,7 @@ impl HanapApp {
                 &self.search_tabs[self.active_search_tab].results,
                 self.config.group_by,
             );
+            let group_by = self.config.group_by;
             ui.push_id("icon_grid_grouped", |ui| {
                 let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
                 if let Some(y) = restore_y {
@@ -684,8 +685,11 @@ impl HanapApp {
                     ));
                     for (group_name, indices) in groups {
                         let header = format!("{} ({})", group_name, indices.len());
-                        egui::CollapsingHeader::new(RichText::new(header).strong())
-                            .default_open(true)
+                        let fold_key = group_fold_key(group_by, &group_name);
+                        let fold_open = self.config.is_section_open(&fold_key, true);
+                        let fold = egui::CollapsingHeader::new(RichText::new(header).strong())
+                            .id_salt(&fold_key)
+                            .open(Some(fold_open))
                             .show(ui, |ui| {
                                 for chunk in indices.chunks(cols) {
                                     ui.horizontal(|ui| {
@@ -718,6 +722,10 @@ impl HanapApp {
                                     ui.add_space(4.0);
                                 }
                             });
+                        if fold.header_response.clicked() {
+                            self.config.remember_section(&fold_key, !fold_open);
+                            ui.ctx().request_repaint();
+                        }
                     }
                 });
                 out_metrics = Some((out.state.offset.y, out.inner_rect.height()));
