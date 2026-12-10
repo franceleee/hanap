@@ -65,9 +65,11 @@ mod settings_tab;
 mod live_search;
 mod columns;
 mod item_menu;
+mod folder_views;
 use live_search::*;
 use columns::*;
 use item_menu::*;
+use folder_views::has_own_view;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveTab {
@@ -248,6 +250,8 @@ enum ItemAction {
     RequestPermanentDelete(Vec<String>),
     OpenProperties(String),
     ExcludeFromDuplicates(String),
+    /// Give a folder its own view, or make it use the universal view again.
+    ToggleOwnView(String),
     /// The clicked item first, then the rest of the selection.
     WindowsMenu(Vec<String>),
 }
@@ -341,6 +345,8 @@ pub struct HanapApp {
     /// Files dragged out of the window and dropped back onto it (ignored when Windows delivers
     /// them as an outside drop).
     drag_out_returned: Option<(Vec<String>, Instant)>,
+    /// Which folder view is on screen (universal or a folder's own).
+    view_keeper: crate::folder_view::ViewKeeper,
     dragging_col: Option<usize>,
     address_suggestions: Vec<String>,
     address_suggestions_for: String,
@@ -499,6 +505,7 @@ impl HanapApp {
             dragging_paths: None,
             drop_target_folder: None,
             drag_out_returned: None,
+            view_keeper: Default::default(),
             dragging_col: None,
             address_suggestions: Vec::new(),
             address_suggestions_for: String::new(),
@@ -778,6 +785,7 @@ impl eframe::App for HanapApp {
         self.process_bg_events(ctx);
         self.track_paste_key(ctx);
         self.confirm_text_copy(ctx);
+        self.sync_folder_view(ctx);
 
         if self.search_tabs[self.active_search_tab].dirty {
             self.refresh_active_tab();

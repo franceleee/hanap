@@ -9,6 +9,7 @@ mod db;
 mod drag_out;
 mod duplicates;
 mod flourish;
+mod folder_view;
 mod foldersize;
 mod guide;
 mod guide_text;

@@ -181,6 +181,10 @@ impl HanapApp {
 
                     ui.add_space(16.0);
                     ui.separator();
+                    self.ui_folder_view_settings(ui);
+
+                    ui.add_space(16.0);
+                    ui.separator();
                     ui.heading("Windows 10 Explorer Integration ('Open in Hanap')");
                     ui.label(
                         RichText::new(

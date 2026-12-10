@@ -150,7 +150,7 @@ impl ColumnId {
     ];
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ColumnSpec {
     pub id: ColumnId,
     pub visible: bool,

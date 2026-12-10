@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::folder_view::{FolderView, FolderViewException};
 use crate::models::{
-    default_column_specs, normalize_column_specs, ColumnSpec, DriveConfig, FlourishMode, GroupBy,
-    ViewMode,
+    default_column_specs, normalize_column_specs, ColumnId, ColumnSpec, DriveConfig, FlourishMode,
+    GroupBy, SortOrder, ViewMode,
 };
 
 fn default_true() -> bool {
@@ -26,6 +27,14 @@ fn default_pinned_folders() -> Vec<String> {
 
 fn default_ui_font_size() -> f32 {
     15.0
+}
+
+fn default_sort_field() -> ColumnId {
+    ColumnId::Modified
+}
+
+fn default_sort_order() -> SortOrder {
+    SortOrder::Desc
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,6 +76,19 @@ pub struct AppConfig {
     /// Ordered, toggleable, resizable columns in Details view (Windows Choose Details).
     #[serde(default = "default_column_specs")]
     pub column_specs: Vec<ColumnSpec>,
+    /// Sort of the universal folder view. With view_mode, group_by, thumb_scale and
+    /// column_specs it makes the view every folder uses (folder_view.rs).
+    #[serde(default = "default_sort_field")]
+    pub sort_field: ColumnId,
+    #[serde(default = "default_sort_order")]
+    pub sort_order: SortOrder,
+    /// Folders that keep their own view instead of the universal one.
+    #[serde(default)]
+    pub folder_view_exceptions: Vec<FolderViewException>,
+    /// While an exception folder is on screen, the view fields above hold its view and this
+    /// holds the universal view, which is what gets saved.
+    #[serde(skip)]
+    pub universal_view_backup: Option<FolderView>,
     /// Ambient seasonal flourish effect.
     pub flourish_mode: FlourishMode,
     /// Base UI font size in logical pixels.
@@ -143,6 +165,10 @@ impl Default for AppConfig {
             thumb_scale: 1.0,
             group_by: GroupBy::None,
             column_specs: default_column_specs(),
+            sort_field: default_sort_field(),
+            sort_order: default_sort_order(),
+            folder_view_exceptions: Vec::new(),
+            universal_view_backup: None,
             flourish_mode: FlourishMode::Auto,
             anim: crate::anim::AnimSettings::default(),
             ui_font_size: default_ui_font_size(),
@@ -260,8 +286,21 @@ impl AppConfig {
                 let _ = fs::create_dir_all(parent);
             }
         }
-        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        let json = self.disk_json()?;
         fs::write(&path, json).map_err(|e| e.to_string())
+    }
+
+    /// The config as saved: with the universal view, also while an exception folder is shown.
+    pub fn disk_json(&self) -> Result<String, String> {
+        match &self.universal_view_backup {
+            Some(universal) => {
+                let mut cfg = self.clone();
+                universal.apply_to(&mut cfg);
+                serde_json::to_string_pretty(&cfg)
+            }
+            None => serde_json::to_string_pretty(self),
+        }
+        .map_err(|e| e.to_string())
     }
 
     pub fn db_path(&self) -> PathBuf {

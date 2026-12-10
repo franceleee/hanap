@@ -26,6 +26,8 @@ pub enum Icon {
     Open,
     NewTab,
     Reveal,
+    /// A folder with a view of its own.
+    FolderView,
 }
 
 fn seg(ui: &Ui, a: Pos2, b: Pos2, s: Stroke) {
@@ -161,6 +163,16 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, col: Color32) {
             ui.painter().circle_stroke(c + Vec2::new(-1.0, 1.0), 2.8, s);
             seg(ui, c + Vec2::new(1.0, 3.0), c + Vec2::new(4.0, 6.0), s);
         }
+        Icon::FolderView => {
+            let r = egui::Rect::from_center_size(c + Vec2::new(0.0, 1.5), Vec2::new(16.0, 11.0));
+            ui.painter().rect_stroke(r, 0.0, s);
+            seg(ui, r.left_top(), r.left_top() + Vec2::new(0.0, -3.0), s);
+            seg(ui, r.left_top() + Vec2::new(0.0, -3.0), r.left_top() + Vec2::new(6.0, -3.0), s);
+            for dx in [-4.0_f32, 0.0, 4.0] {
+                let tile = egui::Rect::from_center_size(c + Vec2::new(dx, 2.0), Vec2::splat(2.6));
+                ui.painter().rect_filled(tile, 0.0, col);
+            }
+        }
         Icon::InvertSelection => {
             let r = egui::Rect::from_center_size(c, Vec2::splat(14.0));
             ui.painter().rect_stroke(r, 0.0, s);
@@ -173,11 +185,20 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, col: Color32) {
 /// A square symbol button. Returns the response; check `.clicked()`.
 /// Disabled buttons stay in place (dimmed) so the row never shifts.
 pub fn button(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool) -> Response {
+    toggle_button(ui, icon, tip, enabled, false)
+}
+
+/// A symbol button that can be lit (on) to show a state, like the own-view button.
+pub fn toggle_button(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool, on: bool) -> Response {
     let size = Vec2::splat(28.0);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     if ui.is_rect_visible(rect) {
-        if enabled && resp.hovered() {
+        if on && enabled {
+            ui.painter().rect_filled(rect, 0.0, theme::BG_SELECTED);
+            ui.painter()
+                .rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::ACCENT));
+        } else if enabled && resp.hovered() {
             ui.painter().rect_filled(rect, 0.0, theme::BG_ELEVATED);
             ui.painter()
                 .rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::BORDER_ACTIVE));

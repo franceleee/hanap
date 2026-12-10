@@ -54,6 +54,15 @@ pub(super) fn attach_item_context_menu(
                 actions.push(ItemAction::ExcludeFromDuplicates(rec.path.clone()));
                 ui.close_menu();
             }
+            let own_label = if has_own_view(ui.ctx(), &rec.path) {
+                "🗂 Use the Universal View"
+            } else {
+                "🗂 Give This Folder Its Own View"
+            };
+            if ui.button(own_label).clicked() {
+                actions.push(ItemAction::ToggleOwnView(rec.path.clone()));
+                ui.close_menu();
+            }
         } else {
             if ui.button("🔍 Open Parent Folder").clicked() {
                 actions.push(ItemAction::OpenFolderInCurrentTab(rec.parent_dir.clone()));

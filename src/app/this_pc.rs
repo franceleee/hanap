@@ -497,6 +497,7 @@ impl HanapApp {
         let mut do_win_exp: Option<String> = None;
         let mut do_ps: Option<String> = None;
         let mut do_win_menu: Option<String> = None;
+        let mut do_toggle_own: Option<String> = None;
 
         resp.context_menu(|ui| {
             ui.menu_button("👁 View", |ui| {
@@ -514,6 +515,17 @@ impl HanapApp {
                 if ui.checkbox(&mut cb, "Item check boxes").changed() {
                     toggle_checkboxes = true;
                     ui.close_menu();
+                }
+                if let Some(ref dir) = in_folder {
+                    ui.separator();
+                    if ui
+                        .selectable_label(has_own_view(ui.ctx(), dir), "Own view for this folder")
+                        .on_hover_text("On: this folder keeps its own view. Off: it uses the universal view, like every folder.")
+                        .clicked()
+                    {
+                        do_toggle_own = Some(dir.clone());
+                        ui.close_menu();
+                    }
                 }
             });
             ui.menu_button("↕ Sort by", |ui| {
@@ -603,6 +615,9 @@ impl HanapApp {
         if let Some(vm) = new_view {
             self.config.view_mode = vm;
             let _ = self.config.save();
+        }
+        if let Some(dir) = do_toggle_own {
+            self.toggle_own_view(&dir);
         }
         if toggle_checkboxes {
             self.config.show_item_checkboxes = !self.config.show_item_checkboxes;

@@ -268,6 +268,7 @@ impl HanapApp {
                     }
                 }
                 ItemAction::ExcludeFromDuplicates(folder) => self.exclude_from_duplicates(&folder),
+                ItemAction::ToggleOwnView(folder) => self.toggle_own_view(&folder),
                 ItemAction::WindowsMenu(paths) => self.show_windows_menu(paths),
                 ItemAction::CopyText(text, label) => {
                     ctx.copy_text(text);

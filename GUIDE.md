@@ -128,6 +128,18 @@ Folders use the brushed metal art (Music, Pictures, Documents, Videos, Downloads
 
 *Also searched as: bigger icons, zoom, icon size, make icons larger*
 
+### One view for every folder
+
+Every folder uses the same view. Change the view in any folder and all folders follow, except folders you give their own view.
+
+The universal view is the layout (View), sort, groups, zoom and columns. Changing any of them in a normal folder changes them for every normal folder and every new tab, so you set it up once.
+
+To make one folder different, open it and click the folder-view button in the toolbar (next to Sort), or right-click the folder and choose Give This Folder Its Own View. The button is lit while you are in such a folder. Any view change you make there stays with that folder only. Click the button again (or right-click and choose Use the Universal View) to put the folder back on the universal view.
+
+Drives & Settings, Folder Views, lists these folders. Tick Subfolders too to give a folder's subfolders the same view; a subfolder with its own view still keeps its own. The × button puts a folder back on the universal view.
+
+*Also searched as: same view for all folders, universal view, default view, folder settings, remember view, exceptions, per folder view, own view, sort every folder*
+
 ## Selecting
 
 ### Select all, none, invert

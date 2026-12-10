@@ -655,6 +655,8 @@ impl HanapApp {
                 tab.query.sort_order = tab.query.sort_order.toggle();
                 tab.dirty = true;
             }
+            let folder_now = tab.current_folder().map(|s| s.to_string());
+            self.ui_own_view_button(ui, folder_now.as_deref());
 
             ui.separator();
 

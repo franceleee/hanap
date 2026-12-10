@@ -17,7 +17,8 @@ Notes for Claude agents working on Hanap. Shared rules for every AI are in Workf
 - Animations live in anim.rs, each behind config.anim switches; they must only repaint while moving.
 
 ## Map
-- app.rs: HanapApp, its types, new(), update() and the main tab layout. The rest of the UI is in src/app/ (one file per area: navigation, events, file_ops, shortcuts, nav_pane, top_chrome, this_pc, details_view, item_views, preview_pane, interaction, duplicates_tab, sql_tab, settings_tab, live_search, columns, item_menu); each starts with `use super::*;`. New UI code goes in the file for its area. header_location() (shortcuts.rs) feeds header + window title.
+- app.rs: HanapApp, its types, new(), update() and the main tab layout. The rest of the UI is in src/app/ (one file per area: navigation, events, file_ops, shortcuts, nav_pane, top_chrome, this_pc, details_view, item_views, preview_pane, interaction, duplicates_tab, sql_tab, settings_tab, live_search, columns, item_menu, folder_views); each starts with `use super::*;`. New UI code goes in the file for its area. header_location() (shortcuts.rs) feeds header + window title.
+- folder_view.rs: one view for every folder plus exceptions (FolderView, ViewKeeper, run once per frame by app/folder_views.rs sync_folder_view). While an exception folder is shown, config's view fields hold its view and config.universal_view_backup holds the universal one; AppConfig::disk_json writes the universal one.
 - ui_icons.rs: symbol buttons, crumb arrows, icon menus, text_menu.
 - art.rs, anim.rs, guide.rs, guide_text.rs: see above.
 - drag_out.rs: dragging files out of the window into other programs (Windows DoDragDrop). The UI thread waits inside it until the drop; afterwards it posts WM_LBUTTONUP so egui sees the button come up.
