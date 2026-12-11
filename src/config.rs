@@ -114,6 +114,16 @@ pub struct AppConfig {
     /// Open files, folders and drives with a single click instead of a double click.
     #[serde(default)]
     pub single_click_open: bool,
+    /// Folder memory: reopen the tabs that were open last time when Hanap starts
+    /// without a folder to open.
+    #[serde(default = "default_true")]
+    pub reopen_last_tabs: bool,
+    /// Tabs open when Hanap last closed: a folder path, or "::thispc" / "::all".
+    #[serde(default)]
+    pub last_tabs: Vec<String>,
+    /// Which of last_tabs was in front.
+    #[serde(default)]
+    pub last_active_tab: usize,
     /// User-pinned Quick Access folders.
     #[serde(default = "default_pinned_folders")]
     pub pinned_folders: Vec<String>,
@@ -221,6 +231,9 @@ impl Default for AppConfig {
             show_file_extensions: true,
             show_item_checkboxes: false,
             single_click_open: false,
+            reopen_last_tabs: true,
+            last_tabs: Vec::new(),
+            last_active_tab: 0,
             pinned_folders: Vec::new(),
             thumb_scale: 1.0,
             group_by: GroupBy::None,
@@ -340,6 +353,27 @@ impl AppConfig {
         let cfg = Self::default();
         let _ = cfg.save();
         cfg
+    }
+
+    /// Writes only the open tabs into the config file, keeping every other setting as it is
+    /// on disk, so a second Hanap window does not undo settings changed in the first.
+    pub fn save_last_tabs(&mut self, tabs: Vec<String>, active: usize) {
+        self.last_tabs = tabs.clone();
+        self.last_active_tab = active;
+        let path = Self::config_file_path();
+        let on_disk = fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<AppConfig>(&raw).ok());
+        match on_disk {
+            Some(mut disk) => {
+                disk.last_tabs = tabs;
+                disk.last_active_tab = active;
+                let _ = disk.save();
+            }
+            None => {
+                let _ = self.save();
+            }
+        }
     }
 
     pub fn save(&self) -> Result<(), String> {

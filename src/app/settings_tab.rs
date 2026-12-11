@@ -205,10 +205,21 @@ impl HanapApp {
                             let _ = self.config.save();
                         }
                     });
-                    ui.add_space(8.0);
+
+                    ui.add_space(16.0);
+                    ui.separator();
+                    ui.heading("Behavior");
+                    ui.add_space(6.0);
                     if ui
                         .checkbox(&mut self.config.single_click_open, "Open with one click")
                         .on_hover_text("On: one click opens files, folders and drives; Ctrl+click or Shift+click selects. Off: click selects, double-click opens.")
+                        .changed()
+                    {
+                        let _ = self.config.save();
+                    }
+                    if ui
+                        .checkbox(&mut self.config.reopen_last_tabs, "Reopen the folders that were open last time")
+                        .on_hover_text("On: Hanap starts with the tabs you had open when it last closed. Off: it starts at This PC. A folder opened from elsewhere (Win+E, Open in Hanap) always opens on its own.")
                         .changed()
                     {
                         let _ = self.config.save();

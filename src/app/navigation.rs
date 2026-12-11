@@ -3,6 +3,58 @@
 use super::*;
 
 impl HanapApp {
+    /// How a tab is written into config.last_tabs.
+    pub(super) fn tab_key(loc: &TabLocation) -> String {
+        match loc {
+            TabLocation::ThisPc => "::thispc".to_string(),
+            TabLocation::AllIndexed => "::all".to_string(),
+            TabLocation::Folder(p) => p.clone(),
+        }
+    }
+
+    /// Folder memory: the tabs saved last time and which one was in front. Folders that are
+    /// gone (deleted, or on a drive that is not plugged in) are skipped; None when none are left.
+    pub(super) fn saved_tabs(config: &AppConfig) -> Option<(Vec<TabLocation>, usize)> {
+        let mut locs = Vec::new();
+        let mut active = 0;
+        for (i, key) in config.last_tabs.iter().enumerate() {
+            let loc = match key.as_str() {
+                "::thispc" => TabLocation::ThisPc,
+                "::all" => TabLocation::AllIndexed,
+                p if !p.is_empty() && Path::new(p).is_dir() => TabLocation::Folder(p.to_string()),
+                _ => continue,
+            };
+            if i <= config.last_active_tab {
+                active = locs.len();
+            }
+            locs.push(loc);
+        }
+        if locs.is_empty() {
+            None
+        } else {
+            Some((locs, active))
+        }
+    }
+
+    /// Folder memory: saves the open tabs whenever they change, and once more when the
+    /// window closes, so the last Hanap window closed decides what reopens next time.
+    pub(super) fn remember_open_tabs(&mut self, ctx: &Context) {
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        let same = self.saved_tabs_key.1 == self.active_search_tab
+            && self.saved_tabs_key.0.len() == self.search_tabs.len()
+            && self
+                .search_tabs
+                .iter()
+                .zip(&self.saved_tabs_key.0)
+                .all(|(t, k)| Self::tab_key(&t.location) == *k);
+        if same && !closing {
+            return;
+        }
+        let keys: Vec<String> = self.search_tabs.iter().map(|t| Self::tab_key(&t.location)).collect();
+        self.saved_tabs_key = (keys.clone(), self.active_search_tab);
+        self.config.save_last_tabs(keys, self.active_search_tab);
+    }
+
     pub(super) fn open_new_explorer_tab(&mut self, location: TabLocation) {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
@@ -279,5 +331,43 @@ impl HanapApp {
                 self.search_tabs[idx].selection_anchor = Some(pos);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_memory_skips_missing_folders() {
+        let dir = std::env::temp_dir().join("hanap_folder_memory_test");
+        let _ = std::fs::create_dir_all(&dir);
+        let here = dir.to_string_lossy().to_string();
+        let gone = dir.join("not_here").to_string_lossy().to_string();
+        let mut cfg = AppConfig::default();
+
+        // The front tab was a folder that is gone: the tab before it comes to the front.
+        cfg.last_tabs = vec!["::thispc".into(), here.clone(), gone.clone(), "::all".into()];
+        cfg.last_active_tab = 2;
+        let (locs, active) = HanapApp::saved_tabs(&cfg).unwrap();
+        assert_eq!(
+            locs,
+            vec![TabLocation::ThisPc, TabLocation::Folder(here.clone()), TabLocation::AllIndexed]
+        );
+        assert_eq!(active, 1);
+
+        // Keys round-trip.
+        for loc in &locs {
+            cfg.last_tabs = vec![HanapApp::tab_key(loc)];
+            cfg.last_active_tab = 0;
+            assert_eq!(HanapApp::saved_tabs(&cfg).unwrap().0, vec![loc.clone()]);
+        }
+
+        // Nothing left: start the normal way.
+        cfg.last_tabs = vec![gone];
+        assert!(HanapApp::saved_tabs(&cfg).is_none());
+        cfg.last_tabs.clear();
+        assert!(HanapApp::saved_tabs(&cfg).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

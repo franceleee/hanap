@@ -72,8 +72,8 @@ pub const ENTRIES: &[Entry] = &[
         section: "Seeker",
         title: "Tabs",
         short: "Each tab browses its own folder. Ctrl+T opens a tab, Ctrl+W closes one, middle-click a folder to open it in a new tab.",
-        long: "Tabs keep their own history for Back and Forward and their own search. The plus button at the end of the tab strip opens a new Seeker tab.",
-        aka: &["new tab", "close tab", "multiple folders"],
+        long: "Tabs keep their own history for Back and Forward and their own search. The plus button at the end of the tab strip opens a new Seeker tab.\n\nFolder memory: Hanap remembers the tabs you have open and which one is in front, and reopens them the next time it starts. It saves them every time they change, so they come back after a crash too. Folders that are gone, or on a drive that is not plugged in, are skipped; if none are left, Hanap starts at This PC. When Hanap is opened at a folder from elsewhere (Win+E, Open in Hanap, Show in Hanap), that folder opens on its own. With several Hanap windows, the last one closed decides what reopens. Turn it off in Drives & Settings, Behavior: Reopen the folders that were open last time.",
+        aka: &["new tab", "close tab", "multiple folders", "folder memory", "remember tabs", "reopen folders", "restore tabs", "session"],
     },
     Entry {
         key: "right_panel",
@@ -136,7 +136,7 @@ pub const ENTRIES: &[Entry] = &[
         section: "Selecting",
         title: "Select all, none, invert",
         short: "Select all (Ctrl+A), Select none (Esc) and Invert selection (Ctrl+I) are available via shortcuts and the ••• menu in the toolbar.",
-        long: "Click selects one item. Ctrl+click adds or removes items. Shift+click selects a range. Drag a box on empty space to select many (hold Ctrl or Shift to add). Turn on item check boxes in the View menu to select with ticks. Arrow keys move the selection; Enter opens it.\n\nOpen with one click (View menu, or Drives & Settings under Appearance): one click opens a file, folder or drive instead of a double click, and the pointer turns into a hand over items. Ctrl+click, Shift+click, the check boxes, a box drag and the arrow keys still select without opening.",
+        long: "Click selects one item. Ctrl+click adds or removes items. Shift+click selects a range. Drag a box on empty space to select many (hold Ctrl or Shift to add). Turn on item check boxes in the View menu to select with ticks. Arrow keys move the selection; Enter opens it.\n\nOpen with one click (View menu, or Drives & Settings under Behavior): one click opens a file, folder or drive instead of a double click, and the pointer turns into a hand over items. Ctrl+click, Shift+click, the check boxes, a box drag and the arrow keys still select without opening.",
         aka: &["select everything", "deselect", "invert", "check boxes", "marquee", "single click", "one click", "double click"],
     },
     Entry {

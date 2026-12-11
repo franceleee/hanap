@@ -434,6 +434,9 @@ pub struct HanapApp {
     command_palette_query: String,
     command_palette_focus: bool,
     command_palette_selected: usize,
+
+    /// Folder memory: the tabs (as config.last_tabs keys) and front tab last written to the config.
+    saved_tabs_key: (Vec<String>, usize),
 }
 
 impl HanapApp {
@@ -492,15 +495,40 @@ impl HanapApp {
             _ => "Ready — browse This PC or search across your indexed drives.".to_string(),
         };
 
-        let first_tab = ExplorerTabState::new(1, initial_location);
+        // Folder memory: with no folder to open, reopen the tabs that were open last time.
+        let opened_with_folder = initial_folder.as_deref().is_some_and(|f| !f.trim().is_empty());
+        let reopened = if !opened_with_folder && config.reopen_last_tabs {
+            Self::saved_tabs(&config)
+        } else {
+            None
+        };
+        let (search_tabs, active_search_tab, status_line) = match reopened {
+            Some((locs, active)) => {
+                let n = locs.len();
+                let tabs: Vec<ExplorerTabState> = locs
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, loc)| ExplorerTabState::new(i + 1, loc))
+                    .collect();
+                let msg = if n == 1 {
+                    "Reopened the folder that was open last time.".to_string()
+                } else {
+                    format!("Reopened the {} tabs that were open last time.", n)
+                };
+                (tabs, active, msg)
+            }
+            None => (vec![ExplorerTabState::new(1, initial_location)], 0, status_line),
+        };
+        let next_tab_id = search_tabs.len() + 1;
 
         let mut app = Self {
             config,
             db,
             active_tab: ActiveTab::Explorer,
-            search_tabs: vec![first_tab],
-            active_search_tab: 0,
-            next_tab_id: 2,
+            search_tabs,
+            active_search_tab,
+            next_tab_id,
+            saved_tabs_key: (Vec::new(), 0),
             focus_search_once: false,
             focus_address_once: false,
             last_grid_cols: 4,
@@ -587,6 +615,10 @@ impl HanapApp {
             command_palette_selected: 0,
         };
 
+        app.saved_tabs_key = (
+            app.search_tabs.iter().map(|t| Self::tab_key(&t.location)).collect(),
+            app.active_search_tab,
+        );
         app.video_batch_speed
             .store(app.config.preview_scan_speed.as_u8(), AtomicOrdering::Relaxed);
         app.refresh_stats();
@@ -830,6 +862,7 @@ impl eframe::App for HanapApp {
         self.track_paste_key(ctx);
         self.confirm_text_copy(ctx);
         self.sync_folder_view(ctx);
+        self.remember_open_tabs(ctx);
 
         if self.search_tabs[self.active_search_tab].dirty {
             self.refresh_active_tab();
