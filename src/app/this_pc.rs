@@ -109,7 +109,7 @@ impl HanapApp {
                                         if resp.clicked() {
                                             self.selected_drive_root = Some(kf.path.clone());
                                         }
-                                        if resp.double_clicked() {
+                                        if self.open_click(&resp) {
                                             open_folder = Some(kf.path.clone());
                                         }
                                         if resp.middle_clicked() {
@@ -171,7 +171,7 @@ impl HanapApp {
                                         Color32::from_rgba_unmultiplied(255, 255, 255, 14),
                                     );
                                 }
-                                if rb_click.double_clicked() {
+                                if self.open_click(&rb_click) {
                                     open_recycle = true;
                                 }
                                 rb_click.context_menu(|ui| {
@@ -361,7 +361,7 @@ impl HanapApp {
                                     if resp.clicked() {
                                         self.selected_drive_root = Some(drv.root_path.clone());
                                     }
-                                    if resp.double_clicked() {
+                                    if self.open_click(&resp) {
                                         open_folder = Some(drv.root_path.clone());
                                     }
                                     if resp.middle_clicked() {
@@ -436,7 +436,7 @@ impl HanapApp {
                                     if resp.hovered() {
                                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                     }
-                                    if resp.double_clicked() {
+                                    if self.open_click(&resp) {
                                         open_folder = Some(norm.clone());
                                     }
                                     if resp.clicked() {

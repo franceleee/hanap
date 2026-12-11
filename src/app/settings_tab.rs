@@ -205,6 +205,14 @@ impl HanapApp {
                             let _ = self.config.save();
                         }
                     });
+                    ui.add_space(8.0);
+                    if ui
+                        .checkbox(&mut self.config.single_click_open, "Open with one click")
+                        .on_hover_text("On: one click opens files, folders and drives; Ctrl+click or Shift+click selects. Off: click selects, double-click opens.")
+                        .changed()
+                    {
+                        let _ = self.config.save();
+                    }
 
                     ui.add_space(16.0);
                     ui.separator();

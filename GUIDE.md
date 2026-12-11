@@ -1,4 +1,4 @@
-# Hanap 1.0.11 Guide
+# Hanap 1.0.12 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -150,7 +150,9 @@ Select all (Ctrl+A), Select none (Esc) and Invert selection (Ctrl+I) are availab
 
 Click selects one item. Ctrl+click adds or removes items. Shift+click selects a range. Drag a box on empty space to select many (hold Ctrl or Shift to add). Turn on item check boxes in the View menu to select with ticks. Arrow keys move the selection; Enter opens it.
 
-*Also searched as: select everything, deselect, invert, check boxes, marquee*
+Open with one click (View menu, or Drives & Settings under Appearance): one click opens a file, folder or drive instead of a double click, and the pointer turns into a hand over items. Ctrl+click, Shift+click, the check boxes, a box drag and the arrow keys still select without opening.
+
+*Also searched as: select everything, deselect, invert, check boxes, marquee, single click, one click, double click*
 
 ## Files
 

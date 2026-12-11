@@ -342,6 +342,17 @@ impl HanapApp {
         Some(rect)
     }
 
+    /// True when this click should open the thing clicked: a plain single click in
+    /// one-click mode (not the second click of a double), otherwise a double click.
+    pub(super) fn open_click(&self, resp: &egui::Response) -> bool {
+        if self.config.single_click_open {
+            let mods = resp.ctx.input(|i| i.modifiers);
+            resp.clicked() && !resp.double_clicked() && !mods.command && !mods.shift
+        } else {
+            resp.double_clicked()
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_item_interactions(
         &mut self,
@@ -356,6 +367,10 @@ impl HanapApp {
     ) {
         self.frame_item_rects.push((rec.path.clone(), rect));
 
+        let single = self.config.single_click_open;
+        if single && resp.hovered() {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         if resp.clicked() {
             let clicked_cb = cb_rect.is_some_and(|r| {
                 resp.interact_pointer_pos()
@@ -374,9 +389,14 @@ impl HanapApp {
                     ctrl: mods.command,
                     shift: mods.shift,
                 });
+                // One-click mode: a plain click opens. The second click of a double
+                // click is skipped so it does not open whatever lands under the pointer.
+                if single && !mods.command && !mods.shift && !resp.double_clicked() {
+                    actions.push(ItemAction::Open(rec.clone()));
+                }
             }
         }
-        if resp.double_clicked() {
+        if !single && resp.double_clicked() {
             actions.push(ItemAction::Open(rec.clone()));
         }
         if resp.middle_clicked() && rec.is_dir {

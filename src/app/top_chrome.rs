@@ -737,6 +737,13 @@ impl HanapApp {
                 {
                     config_changed = true;
                 }
+                if ui
+                    .checkbox(&mut self.config.single_click_open, "Open with one click")
+                    .on_hover_text("On: one click opens files, folders and drives; Ctrl+click or Shift+click selects. Off: click selects, double-click opens.")
+                    .changed()
+                {
+                    config_changed = true;
+                }
             });
             if autofit_all_toolbar {
                 let results = &self.search_tabs[self.active_search_tab].results;

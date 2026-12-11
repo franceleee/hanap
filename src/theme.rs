@@ -188,6 +188,8 @@ pub fn apply_theme(ctx: &Context, base_font_size: f32) {
     visuals.code_bg_color = BG_SURFACE;
     visuals.window_rounding = Rounding::ZERO;
     visuals.menu_rounding = Rounding::ZERO;
+    // No vertical guide line beside the contents of folded sections and nested lists.
+    visuals.indent_has_left_vline = false;
     visuals.window_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
     visuals.selection.bg_fill = BG_SELECTED;
     visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
