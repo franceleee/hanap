@@ -179,9 +179,10 @@ impl HanapApp {
 
     /// [Claude] 1.0.14: the folder or search is read on a worker thread (loader.rs). This waits a
     /// moment so a quick folder still appears at once; a slow one shows "Loading" instead of
-    /// freezing the window.
+    /// freezing the window. (Measured under full load, bench.rs: a 1,500-file folder took about
+    /// 100 ms, so a longer wait only held up the window.)
     pub(super) fn refresh_active_tab(&mut self) {
-        self.refresh_active_tab_waiting(Duration::from_millis(60));
+        self.refresh_active_tab_waiting(Duration::from_millis(20));
     }
 
     /// Like refresh_active_tab, waiting up to `wait` for the answer (zero: do not wait).

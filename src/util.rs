@@ -431,8 +431,9 @@ pub fn is_default_file_manager_installed() -> bool {
 /// How much a Hanap worker thread may compete with the window ([Claude] 1.0.14).
 #[derive(Clone, Copy)]
 pub enum WorkPriority {
-    /// Long jobs nobody waits on (indexing, duplicate scan, folder sizes, video previews):
-    /// Windows background mode, low CPU, disk and memory priority.
+    /// Long jobs nobody waits on (indexing, duplicate scan, folder sizes, video previews): the
+    /// same priority as an ordinary program, below the window. (Windows background mode starved
+    /// a scan almost completely while the CPU was full, so it is not used.)
     Background,
     /// Work the user sees but that should still give way to the window (thumbnails, copies).
     Low,
@@ -444,11 +445,12 @@ pub fn lower_this_thread(priority: WorkPriority) {
     #[cfg(windows)]
     unsafe {
         use windows::Win32::System::Threading::{
-            GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
-            THREAD_PRIORITY_BELOW_NORMAL,
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+            THREAD_PRIORITY_LOWEST,
         };
+        // Hanap's process is Above Normal: LOWEST lands at an ordinary program's level.
         let level = match priority {
-            WorkPriority::Background => THREAD_MODE_BACKGROUND_BEGIN,
+            WorkPriority::Background => THREAD_PRIORITY_LOWEST,
             WorkPriority::Low => THREAD_PRIORITY_BELOW_NORMAL,
         };
         let _ = SetThreadPriority(GetCurrentThread(), level);

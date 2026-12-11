@@ -67,6 +67,8 @@ mod columns;
 mod item_menu;
 mod folder_views;
 mod overlays;
+#[cfg(test)]
+mod bench;
 mod loader;
 mod perf;
 use live_search::*;
@@ -469,11 +471,21 @@ impl HanapApp {
         initial_folder: Option<String>,
         select_file: Option<String>,
     ) -> Self {
-        theme::configure_fonts(&cc.egui_ctx);
+        Self::with_config(&cc.egui_ctx, AppConfig::load(), initial_folder, select_file)
+    }
 
-        let config = AppConfig::load();
+    /// Builds the app on any egui context with a given config: the window, or the headless
+    /// folder-to-folder test (bench.rs).
+    fn with_config(
+        egui_ctx: &Context,
+        config: AppConfig,
+        initial_folder: Option<String>,
+        select_file: Option<String>,
+    ) -> Self {
+        theme::configure_fonts(egui_ctx);
+
         let tree_expanded: HashSet<String> = config.tree_expanded.iter().cloned().collect();
-        theme::apply_theme(&cc.egui_ctx, config.ui_font_size);
+        theme::apply_theme(egui_ctx, config.ui_font_size);
         let _ = config.ensure_data_dirs();
 
         let (bg_tx, bg_rx) = crossbeam_channel::unbounded();
@@ -567,7 +579,7 @@ impl HanapApp {
             tree_expanded,
             tree_children_cache: HashMap::new(),
             tree_loading: HashSet::new(),
-            loader: Loader::new(cc.egui_ctx.clone()),
+            loader: Loader::new(egui_ctx.clone()),
             last_stats_request: Instant::now(),
             stats_wanted: false,
             index_refresh_wanted: false,
