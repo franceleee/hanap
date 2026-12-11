@@ -469,7 +469,10 @@ impl FolderSizes {
         let db_path = db_path.to_path_buf();
         let ignored: HashSet<String> = ignored.iter().map(|s| s.to_ascii_lowercase()).collect();
         let flag = cancel.clone();
-        thread::spawn(move || run_job(mode, paths, &db_path, &ignored, &flag, &tx));
+        thread::spawn(move || {
+            crate::util::lower_this_thread(crate::util::WorkPriority::Background);
+            run_job(mode, paths, &db_path, &ignored, &flag, &tx)
+        });
         self.job = Some(Job { cancel, rx, mode });
     }
 }

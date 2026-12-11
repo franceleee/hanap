@@ -43,7 +43,7 @@ use crate::win_fs::{
     normalize_windows_path, open_properties_dialog, open_terminal_here, open_with_dialog,
     parent_of_path, path_breadcrumbs, permanent_delete, read_directory_entries, read_text_preview,
     rename_entry, run_file_transfer_in_background, set_clipboard_files, watch_single_folder,
-    clear_clipboard, clipboard_prefers_move, clipboard_sequence,
+    clear_clipboard, clipboard_has_files, clipboard_prefers_move, clipboard_sequence,
     DriveInfo, KnownFolder,
 };
 
@@ -67,7 +67,10 @@ mod columns;
 mod item_menu;
 mod folder_views;
 mod overlays;
+mod loader;
+mod perf;
 use live_search::*;
+use loader::*;
 use columns::*;
 use item_menu::*;
 use folder_views::has_own_view;
@@ -126,6 +129,10 @@ struct ExplorerTabState {
     primary_selected: Option<String>,
     selection_anchor: Option<usize>,
     dirty: bool,
+    /// [Claude] 1.0.14: set while the loader reads this tab (since when, for the "Loading" note).
+    loading: Option<Instant>,
+    /// The place the shown results belong to (None while a new place is being read).
+    loaded_location: Option<TabLocation>,
 }
 
 impl ExplorerTabState {
@@ -156,6 +163,8 @@ impl ExplorerTabState {
             primary_selected: None,
             selection_anchor: None,
             dirty: true,
+            loading: None,
+            loaded_location: None,
         }
     }
 
@@ -340,6 +349,21 @@ pub struct HanapApp {
     selected_drive_root: Option<String>,
     tree_expanded: HashSet<String>,
     tree_children_cache: HashMap<String, Vec<(String, String)>>,
+    /// Tree folders whose subfolders the loader is listing.
+    tree_loading: HashSet<String>,
+    /// [Claude] 1.0.14: background reading (loader.rs).
+    loader: Loader,
+    /// Index totals were asked for less than a few seconds ago (the live watcher can fire constantly).
+    last_stats_request: Instant,
+    stats_wanted: bool,
+    /// The index changed while a search is shown: re-run it, at most every few seconds.
+    index_refresh_wanted: bool,
+    last_index_refresh: Instant,
+    /// Clipboard counter when clip_has_files was last read (Paste button state).
+    clip_seq: Option<u32>,
+    clip_has_files: bool,
+    /// Slow-frame log (perf.rs).
+    frame_clock: perf::FrameClock,
 
     // File clipboard, inline rename, undo/redo, drag/marquee & modals
     clipboard_paths: Vec<String>,
@@ -542,6 +566,15 @@ impl HanapApp {
             selected_drive_root: None,
             tree_expanded,
             tree_children_cache: HashMap::new(),
+            tree_loading: HashSet::new(),
+            loader: Loader::new(cc.egui_ctx.clone()),
+            last_stats_request: Instant::now(),
+            stats_wanted: false,
+            index_refresh_wanted: false,
+            last_index_refresh: Instant::now(),
+            clip_seq: None,
+            clip_has_files: false,
+            frame_clock: perf::FrameClock::new(),
             clipboard_paths: Vec::new(),
             clipboard_is_cut: false,
             plain_v_down: false,
@@ -700,7 +733,8 @@ impl HanapApp {
         self.inline_rename = None;
         self.search_tabs[idx].navigate_to(TabLocation::Folder(normalize_windows_path(&parent)), true);
         self.search_tabs[idx].pending_restore_selection = Some(norm.clone());
-        self.refresh_active_tab();
+        // Wait longer here: the result decides the message below.
+        self.refresh_active_tab_waiting(Duration::from_secs(3));
         self.sync_active_folder_watcher();
         let tab = &mut self.search_tabs[idx];
         let found = tab
@@ -856,17 +890,21 @@ fn group_fold_key(group_by: GroupBy, name: &str) -> String {
     format!("group:{:?}:{}", group_by, name)
 }
 
-impl eframe::App for HanapApp {
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+impl HanapApp {
+    /// One frame of the window (timed by update() below).
+    fn update_frame(&mut self, ctx: &Context) {
         self.process_bg_events(ctx);
+        self.frame_clock.mark("background events");
         self.track_paste_key(ctx);
         self.confirm_text_copy(ctx);
         self.sync_folder_view(ctx);
         self.remember_open_tabs(ctx);
 
+        self.frame_clock.mark("tabs and views");
         if self.search_tabs[self.active_search_tab].dirty {
             self.refresh_active_tab();
         }
+        self.frame_clock.mark("folder refresh");
 
         self.frame_item_rects.clear();
         if self.dragging_paths.is_some() {
@@ -928,7 +966,7 @@ impl eframe::App for HanapApp {
             }
             if ctx.input(|i| i.key_pressed(egui::Key::F5)) && self.active_tab == ActiveTab::Explorer
             {
-                self.system_drives = list_system_drives();
+                self.request_drives();
                 self.tree_children_cache.clear();
                 self.folder_sizes.invalidate();
                 self.refresh_active_tab();
@@ -1388,8 +1426,10 @@ impl HanapApp {
 
                 ui.separator();
 
+            let loading_for: Option<Duration>;
             let (show_this_pc, is_offline, is_live, results_empty, is_all_indexed, is_searching) = {
                 let tab = &self.search_tabs[self.active_search_tab];
+                loading_for = tab.loading.map(|t| t.elapsed());
                 (
                     tab.location == TabLocation::ThisPc && !tab.is_searching(),
                     tab.is_offline_archive,
@@ -1438,7 +1478,18 @@ impl HanapApp {
 
                 ui.vertical_centered(|ui| {
                     ui.add_space(50.0);
-                    if is_all_indexed && self.total_files == 0 {
+                    if let Some(waited) = loading_for {
+                        // Still being read on the loader thread. Say so only if it takes a while,
+                        // so a quick folder does not flash a message.
+                        if waited >= Duration::from_millis(250) {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(RichText::new("Loading...").color(theme::TEXT_MUTED));
+                            });
+                        } else {
+                            ui.ctx().request_repaint_after(Duration::from_millis(260) - waited);
+                        }
+                    } else if is_all_indexed && self.total_files == 0 {
                         ui.heading("No files indexed yet");
                         ui.add_space(6.0);
                         ui.label("Go to Drives & Settings to index drives for instant global search.");
@@ -1469,4 +1520,14 @@ impl HanapApp {
         });
     }
 
+}
+
+impl eframe::App for HanapApp {
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.frame_clock.begin();
+        self.update_frame(ctx);
+        let (name, path) = self.header_location();
+        let place = if path.is_empty() { name } else { path };
+        self.frame_clock.end(&self.config.data_dir, &place);
+    }
 }

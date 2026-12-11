@@ -18,6 +18,7 @@ pub fn scan_drive_in_background(
     tx: Sender<BgEvent>,
 ) {
     thread::spawn(move || {
+        crate::util::lower_this_thread(crate::util::WorkPriority::Background);
         let root = PathBuf::from(&root_path);
         if !root.exists() {
             let _ = tx.send(BgEvent::StatusMessage(format!(
@@ -206,12 +207,33 @@ pub fn start_live_watcher(
         .collect();
 
     thread::spawn(move || {
+        crate::util::lower_this_thread(crate::util::WorkPriority::Background);
         let mut db = match Database::open(&db_path) {
             Ok(d) => d,
             Err(_) => return,
         };
 
-        for event in raw_rx {
+        // [Claude] 1.0.14: tell the window at most every 2 s; programs writing files (builds,
+        // downloads, browsers) send a stream of events.
+        const MIN_GAP: std::time::Duration = std::time::Duration::from_secs(2);
+        let mut pending = false;
+        let mut last_sent: Option<std::time::Instant> = None;
+        loop {
+            let event = match raw_rx.recv_timeout(std::time::Duration::from_millis(500)) {
+                Ok(ev) => Some(ev),
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            };
+            if pending && last_sent.map_or(true, |t| t.elapsed() >= MIN_GAP) {
+                if tx.send(BgEvent::WatcherChanged).is_err() {
+                    break;
+                }
+                pending = false;
+                last_sent = Some(std::time::Instant::now());
+            }
+            let Some(event) = event else {
+                continue;
+            };
             let mut changed = false;
             let now = chrono::Utc::now().timestamp();
 
@@ -246,7 +268,7 @@ pub fn start_live_watcher(
             }
 
             if changed {
-                let _ = tx.send(BgEvent::WatcherChanged);
+                pending = true;
             }
         }
     });

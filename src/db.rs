@@ -39,6 +39,10 @@ impl Database {
         let conn = Connection::open(db_path).map_err(|e| format!("SQLite open error: {}", e))?;
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|e| e.to_string())?;
+        // [Claude] 1.0.14: write-ahead log, so the window can read the index while a scan or
+        // the drive watcher writes to it (before, a reader waited for the writer to finish).
+        let _ = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0));
+        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("SQLite schema error: {}", e))?;
         // Auto-migrate existing databases safely (ignores error if column already exists)
@@ -1065,6 +1069,27 @@ fn parse_size_clause(raw: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::models::FileCategory;
+
+    #[test]
+    fn index_file_uses_wal_and_sql_tab_can_still_read_it() {
+        let dir = std::env::temp_dir().join(format!("hanap_wal_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("hanap.db");
+        let db = Database::open(&path).unwrap();
+        let mode: String = db
+            .conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+        // A second connection reads while the first is open (the loader thread does this).
+        let other = Database::open(&path).unwrap();
+        assert_eq!(other.total_counts().0, 0);
+        let res = Database::run_readonly_sql(&path, "SELECT COUNT(*) FROM files;").unwrap();
+        assert_eq!(res.rows.len(), 1);
+        drop(other);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn open_memory_db() -> Database {
         let conn = Connection::open_in_memory().unwrap();

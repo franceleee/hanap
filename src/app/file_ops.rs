@@ -3,6 +3,17 @@
 use super::*;
 
 impl HanapApp {
+    /// Whether Paste has files to paste. Read again only when Windows' clipboard counter moves,
+    /// not on every frame ([Claude] 1.0.14).
+    pub(super) fn clipboard_holds_files(&mut self) -> bool {
+        let seq = clipboard_sequence();
+        if self.clip_seq != Some(seq) {
+            self.clip_seq = Some(seq);
+            self.clip_has_files = clipboard_has_files();
+        }
+        self.clip_has_files
+    }
+
     /// After a move, forget the cut files (and clear them from the clipboard, as Explorer does).
     pub(super) fn finish_cut(&mut self) {
         if !self.clipboard_is_cut

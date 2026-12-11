@@ -159,16 +159,16 @@ impl HanapApp {
         }
     }
 
+    /// Asks the worker for the index totals (Drives & Settings, status bar); applied when they arrive.
     pub(super) fn refresh_stats(&mut self) {
-        if let Some(ref db) = self.db {
-            let (f, v, p) = db.total_counts();
-            self.total_files = f;
-            self.total_videos = v;
-            self.pending_videos = p;
-            if let Ok(stats) = db.get_drive_stats() {
-                self.drive_stats = stats;
-            }
-        }
+        self.last_stats_request = Instant::now();
+        self.stats_wanted = false;
+        self.loader.load_stats(self.config.db_path());
+    }
+
+    /// Asks the worker to list the drives again (a sleeping drive can take seconds to answer).
+    pub(super) fn request_drives(&mut self) {
+        self.loader.load_drives();
     }
 
     pub(super) fn mark_all_tabs_dirty(&mut self) {
@@ -177,158 +177,166 @@ impl HanapApp {
         }
     }
 
+    /// [Claude] 1.0.14: the folder or search is read on a worker thread (loader.rs). This waits a
+    /// moment so a quick folder still appears at once; a slow one shows "Loading" instead of
+    /// freezing the window.
     pub(super) fn refresh_active_tab(&mut self) {
+        self.refresh_active_tab_waiting(Duration::from_millis(60));
+    }
+
+    /// Like refresh_active_tab, waiting up to `wait` for the answer (zero: do not wait).
+    pub(super) fn refresh_active_tab_waiting(&mut self, wait: Duration) {
         let idx = self.active_search_tab.min(self.search_tabs.len() - 1);
-        let tab_id = self.search_tabs[idx].id;
-        let loc = self.search_tabs[idx].location.clone();
-        let searching = self.search_tabs[idx].is_searching();
-        let search_all = self.search_tabs[idx].search_all_drives;
+        let db_path = self.config.db_path();
         let show_hidden = self.config.show_hidden_files;
-        let query = self.search_tabs[idx].query.clone();
+        let tab = &mut self.search_tabs[idx];
+        let searching = tab.is_searching();
+        tab.dirty = false;
 
-        if searching {
-            self.search_tabs[idx].is_offline_archive = false;
-            if let TabLocation::Folder(ref dir) = loc {
-                if !search_all {
-                    let dir_exists = Path::new(dir).exists();
-                    let has_indexed = self
-                        .db
-                        .as_ref()
-                        .map(|d| d.has_indexed_files_in_folder(dir))
-                        .unwrap_or(false);
-
-                    if !dir_exists || has_indexed {
-                        let mut scoped = query.clone();
-                        scoped.folder_filter = Some(dir.clone());
-                        scoped.drive_filter = None;
-                        if let Some(ref db) = self.db {
-                            match db.search(&scoped) {
-                                Ok(rows) => {
-                                    self.search_tabs[idx].results = rows;
-                                    self.search_tabs[idx].is_live_searching = false;
-                                }
-                                Err(e) => self.status_line = format!("Search error: {}", e),
-                            }
-                        }
-                        self.search_tabs[idx].dirty = false;
-                        return;
-                    } else {
-                        // Folder is not indexed in SQLite: run fast WalkDir search in background
-                        self.search_tabs[idx].search_generation += 1;
-                        let gen = self.search_tabs[idx].search_generation;
-                        self.search_tabs[idx].is_live_searching = true;
-                        self.search_tabs[idx].dirty = false;
-                        launch_live_disk_search(
-                            tab_id,
-                            gen,
-                            dir.clone(),
-                            query,
-                            show_hidden,
-                            self.config.ignored_folder_names.clone(),
-                            self.bg_tx.clone(),
-                        );
-                        return;
-                    }
-                }
-            }
-
-            // Global search across all indexed drives
-            let mut global_q = query.clone();
-            global_q.folder_filter = None;
-            if let Some(ref db) = self.db {
-                match db.search(&global_q) {
-                    Ok(rows) => {
-                        self.search_tabs[idx].results = rows;
-                        self.search_tabs[idx].is_live_searching = false;
-                    }
-                    Err(e) => self.status_line = format!("Search error: {}", e),
-                }
-            }
-            self.search_tabs[idx].dirty = false;
+        if !searching && tab.location == TabLocation::ThisPc {
+            tab.search_generation += 1;
+            tab.results.clear();
+            tab.is_offline_archive = false;
+            tab.is_live_searching = false;
+            tab.loading = None;
+            tab.loaded_location = Some(TabLocation::ThisPc);
             return;
         }
 
-        // Browsing mode (not searching)
-        match loc {
-            TabLocation::ThisPc => {
-                self.search_tabs[idx].results.clear();
-                self.search_tabs[idx].is_offline_archive = false;
-                self.search_tabs[idx].is_live_searching = false;
-                self.search_tabs[idx].dirty = false;
+        // A different place: drop the old items at once so nothing acts on them by mistake.
+        if tab.loaded_location.as_ref() != Some(&tab.location) {
+            tab.results.clear();
+            tab.loaded_location = None;
+        }
+        tab.search_generation += 1;
+        let gen = tab.search_generation;
+        let tab_id = tab.id;
+        if tab.loading.is_none() {
+            tab.loading = Some(Instant::now());
+        }
+        self.loader.load_tab(TabJob {
+            tab_id,
+            gen,
+            location: tab.location.clone(),
+            query: tab.query.clone(),
+            searching,
+            search_all: tab.search_all_drives,
+            show_hidden,
+            db_path,
+        });
+
+        let deadline = Instant::now() + wait;
+        loop {
+            let pending = self
+                .search_tabs
+                .iter()
+                .any(|t| t.id == tab_id && t.search_generation == gen && t.loading.is_some());
+            if !pending {
+                break;
             }
-            TabLocation::AllIndexed => {
-                self.search_tabs[idx].is_offline_archive = false;
-                self.search_tabs[idx].is_live_searching = false;
-                if let Some(ref db) = self.db {
-                    if let Ok(rows) = db.search(&query) {
-                        self.search_tabs[idx].results = rows;
-                    }
-                }
-                self.search_tabs[idx].dirty = false;
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
             }
-            TabLocation::Folder(dir) => {
-                self.search_tabs[idx].is_live_searching = false;
-                let dir_path = Path::new(&dir);
-                if dir_path.exists() {
-                    self.search_tabs[idx].is_offline_archive = false;
-                    match read_directory_entries(dir_path, show_hidden) {
-                        Ok(mut entries) => {
-                            if let Some(ref db) = self.db {
-                                if let Ok(meta_map) = db.get_metadata_for_dir(&dir) {
-                                    for rec in &mut entries {
-                                        if let Some(m) = meta_map.get(&rec.path.to_ascii_lowercase()) {
-                                            rec.id = m.id;
-                                            rec.duration_sec = m.duration_sec;
-                                            rec.width = m.width;
-                                            rec.height = m.height;
-                                            rec.codec = m.codec.clone();
-                                            rec.fps = m.fps;
-                                            rec.bitrate_kbps = m.bitrate_kbps;
-                                            rec.thumb_path = m.thumb_path.clone();
-                                            rec.probe_status = m.probe_status.clone();
-                                        }
-                                    }
-                                }
-                            }
-                            sort_records(&mut entries, query.sort_field, query.sort_order);
-                            self.search_tabs[idx].results = entries;
-                        }
-                        Err(e) => {
-                            self.search_tabs[idx].results.clear();
-                            self.status_line = e;
-                        }
-                    }
-                } else {
-                    // Offline archive drive fallback from SQLite
-                    self.search_tabs[idx].is_offline_archive = true;
-                    if let Some(ref db) = self.db {
-                        match db.list_children_from_index(&dir) {
-                            Ok(mut entries) => {
-                                sort_records(&mut entries, query.sort_field, query.sort_order);
-                                self.search_tabs[idx].results = entries;
-                            }
-                            Err(e) => {
-                                self.search_tabs[idx].results.clear();
-                                self.status_line = e;
-                            }
-                        }
-                    }
-                }
-                self.search_tabs[idx].dirty = false;
+            match self.loader.recv_timeout(left) {
+                Some(res) => self.apply_load_result(res),
+                None => break,
             }
         }
+    }
 
-        if let Some(sel_path) = self.search_tabs[idx].pending_restore_selection.take() {
-            if let Some(pos) = self.search_tabs[idx]
-                .results
-                .iter()
-                .position(|r| r.path.eq_ignore_ascii_case(&sel_path))
-            {
-                let real_path = self.search_tabs[idx].results[pos].path.clone();
-                self.search_tabs[idx].selected_paths.clear();
-                self.search_tabs[idx].selected_paths.insert(real_path.clone());
-                self.search_tabs[idx].primary_selected = Some(real_path);
-                self.search_tabs[idx].selection_anchor = Some(pos);
+    /// Takes in everything the loader workers have finished.
+    pub(super) fn drain_loader(&mut self) {
+        while let Some(res) = self.loader.try_recv() {
+            self.apply_load_result(res);
+        }
+    }
+
+    pub(super) fn apply_load_result(&mut self, res: LoadResult) {
+        match res {
+            LoadResult::Stats {
+                counts,
+                drive_stats,
+            } => {
+                let (f, v, p) = counts;
+                self.total_files = f;
+                self.total_videos = v;
+                self.pending_videos = p;
+                if let Some(stats) = drive_stats {
+                    self.drive_stats = stats;
+                }
+            }
+            LoadResult::Drives(drives) => {
+                self.system_drives = drives;
+            }
+            LoadResult::TreeChildren { path, children } => {
+                self.tree_loading.remove(&path);
+                self.tree_children_cache.insert(path, children);
+            }
+            LoadResult::Tab {
+                tab_id,
+                gen,
+                outcome,
+            } => {
+                let show_hidden = self.config.show_hidden_files;
+                let ignored = self.config.ignored_folder_names.clone();
+                let bg_tx = self.bg_tx.clone();
+                let Some(tab) = self.search_tabs.iter_mut().find(|t| t.id == tab_id) else {
+                    return;
+                };
+                if tab.search_generation != gen {
+                    return; // an older answer: a newer request is on its way
+                }
+                tab.loading = None;
+                match outcome {
+                    TabOutcome::Records {
+                        records,
+                        offline_archive,
+                    } => {
+                        tab.results = records;
+                        tab.is_offline_archive = offline_archive;
+                        tab.is_live_searching = false;
+                        tab.loaded_location = Some(tab.location.clone());
+                    }
+                    TabOutcome::Failed { message, clear } => {
+                        if clear {
+                            tab.results.clear();
+                        }
+                        tab.is_live_searching = false;
+                        tab.loaded_location = Some(tab.location.clone());
+                        self.status_line = message;
+                    }
+                    TabOutcome::NeedsLiveSearch { dir } => {
+                        tab.is_offline_archive = false;
+                        tab.is_live_searching = true;
+                        tab.loaded_location = Some(tab.location.clone());
+                        launch_live_disk_search(
+                            tab_id,
+                            gen,
+                            dir,
+                            tab.query.clone(),
+                            show_hidden,
+                            ignored,
+                            bg_tx,
+                        );
+                        return;
+                    }
+                    TabOutcome::Unchanged => {}
+                }
+
+                if let Some(sel_path) = tab.pending_restore_selection.take() {
+                    if let Some(pos) = tab
+                        .results
+                        .iter()
+                        .position(|r| r.path.eq_ignore_ascii_case(&sel_path))
+                    {
+                        let real_path = tab.results[pos].path.clone();
+                        tab.selected_paths.clear();
+                        tab.selected_paths.insert(real_path.clone());
+                        tab.primary_selected = Some(real_path);
+                        tab.selection_anchor = Some(pos);
+                    }
+                }
             }
         }
     }

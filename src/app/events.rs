@@ -7,6 +7,9 @@ impl HanapApp {
         let mut need_refresh = false;
         let mut need_stats = false;
 
+        // Folders, searches, totals and drive lists read on the loader threads (loader.rs).
+        self.drain_loader();
+
         // Drain async decoded thumbnail images
         while let Some((path, img_opt)) = self.thumb_loader.try_recv() {
             self.pending_thumbs.remove(&path);
@@ -158,8 +161,13 @@ impl HanapApp {
                     };
                 }
                 BgEvent::WatcherChanged => {
-                    need_refresh = true;
-                    need_stats = true;
+                    // [Claude] 1.0.14: the index watcher covers whole drives and fires for every
+                    // file any program writes. Reloading the folder and counting the whole index
+                    // on each one is what froze the window while the PC was busy. The open folder
+                    // has its own watcher (ActiveDirChanged); here only searches and totals
+                    // follow the index, at most every few seconds (see below).
+                    self.stats_wanted = true;
+                    self.index_refresh_wanted = true;
                 }
                 BgEvent::StatusMessage(msg) => {
                     self.status_line = msg;
@@ -172,7 +180,7 @@ impl HanapApp {
                     self.folder_sizes.invalidate();
                     self.finish_cut();
                     self.invalidate_tree_cache_for(&dest_dir);
-                    self.system_drives = list_system_drives();
+                    self.request_drives();
                     need_refresh = true;
                     need_stats = true;
                 }
@@ -193,7 +201,7 @@ impl HanapApp {
                     }
                     self.finish_cut();
                     self.invalidate_tree_cache_for(&dest_dir);
-                    self.system_drives = list_system_drives();
+                    self.request_drives();
                     need_refresh = true;
                     need_stats = true;
                 }
@@ -232,7 +240,41 @@ impl HanapApp {
         }
         if need_refresh {
             self.mark_all_tabs_dirty();
-            self.refresh_active_tab();
+            // Do not wait: the answer is applied when the loader has it.
+            self.refresh_active_tab_waiting(Duration::ZERO);
+        }
+
+        // Index changes from the drive watcher, throttled.
+        const INDEX_FOLLOW: Duration = Duration::from_secs(3);
+        if self.stats_wanted {
+            let since = self.last_stats_request.elapsed();
+            if since >= INDEX_FOLLOW {
+                self.refresh_stats();
+            } else {
+                ctx.request_repaint_after(INDEX_FOLLOW - since);
+            }
+        }
+        if self.index_refresh_wanted {
+            let since = self.last_index_refresh.elapsed();
+            if since >= INDEX_FOLLOW {
+                self.index_refresh_wanted = false;
+                self.last_index_refresh = Instant::now();
+                let mut active_follows = false;
+                for (i, t) in self.search_tabs.iter_mut().enumerate() {
+                    let follows_index = t.is_searching() || t.is_offline_archive;
+                    if follows_index && !t.is_live_searching {
+                        t.dirty = true;
+                        if i == self.active_search_tab {
+                            active_follows = true;
+                        }
+                    }
+                }
+                if active_follows {
+                    self.refresh_active_tab_waiting(Duration::ZERO);
+                }
+            } else {
+                ctx.request_repaint_after(INDEX_FOLLOW - since);
+            }
         }
 
         if !self.pending_thumbs.is_empty()

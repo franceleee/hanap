@@ -19,20 +19,23 @@ impl ThumbLoader {
         for _ in 0..2 {
             let rx = Arc::clone(&shared_rx);
             let tx = res_tx.clone();
-            thread::spawn(move || loop {
-                let job = {
-                    let guard = match rx.lock() {
-                        Ok(g) => g,
-                        Err(_) => break,
+            thread::spawn(move || {
+                crate::util::lower_this_thread(crate::util::WorkPriority::Low);
+                loop {
+                    let job = {
+                        let guard = match rx.lock() {
+                            Ok(g) => g,
+                            Err(_) => break,
+                        };
+                        guard.recv()
                     };
-                    guard.recv()
-                };
-                let Ok((path_str, max_dim)) = job else {
-                    break;
-                };
-                let img = decode_thumbnail(Path::new(&path_str), max_dim);
-                if tx.send((path_str, img)).is_err() {
-                    break;
+                    let Ok((path_str, max_dim)) = job else {
+                        break;
+                    };
+                    let img = decode_thumbnail(Path::new(&path_str), max_dim);
+                    if tx.send((path_str, img)).is_err() {
+                        break;
+                    }
                 }
             });
         }

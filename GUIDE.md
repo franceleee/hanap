@@ -1,4 +1,4 @@
-# Hanap 1.0.13 Guide
+# Hanap 1.0.14 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -259,6 +259,20 @@ Make Hanap Default File Manager: folders and drives opened from other apps and s
 *Also searched as: default file manager, replace explorer, open with hanap, right click menu*
 
 ## Reference
+
+### When the PC is busy
+
+Hanap keeps drawing while other programs load the CPU or disk: folders, searches, the folder tree and drive list are read in the background, and a slow folder shows Loading instead of freezing the window.
+
+Folders, searches, folder-tree branches, drive lists and index totals are read on background threads, the way Explorer does it, so the window keeps answering clicks and scrolling. A folder that answers quickly still appears at once; one that takes longer shows Loading until it is read.
+
+Hanap's own long jobs (drive scans, duplicate scan, folder sizes, video previews) run in Windows background mode and give way to the window and to other programs. Thumbnails and file copies run just below the window.
+
+When programs write files on a watched drive, Hanap updates the open folder at most once a second, and search results and totals at most every 3 seconds.
+
+A moment where Hanap takes longer than 50 ms to draw is noted in slow_frames.log in the data folder, with what it was doing, so a slowdown can be traced. The file stays small.
+
+*Also searched as: slow, lag, freezes, unresponsive, performance, cpu, busy*
 
 ### Keyboard shortcuts
 

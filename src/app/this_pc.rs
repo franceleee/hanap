@@ -493,7 +493,7 @@ impl HanapApp {
         let in_folder = self.search_tabs[self.active_search_tab]
             .current_folder()
             .map(|s| s.to_string());
-        let has_clip = !get_clipboard_files().is_empty();
+        let has_clip = self.clipboard_holds_files();
 
         let mut new_view: Option<ViewMode> = None;
         let mut toggle_checkboxes = false;
@@ -648,7 +648,7 @@ impl HanapApp {
             let _ = self.config.save();
         }
         if do_refresh {
-            self.system_drives = list_system_drives();
+            self.request_drives();
             self.tree_children_cache.clear();
             self.folder_sizes.invalidate();
             self.refresh_active_tab();

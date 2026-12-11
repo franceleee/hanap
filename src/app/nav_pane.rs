@@ -322,13 +322,10 @@ impl HanapApp {
         }
 
         // Unfolded folders drawn without their subfolders listed yet (remembered from last
-        // time, or the list was cleared by a refresh): list them now, show them next frame.
-        if !load_children.is_empty() {
-            for path in load_children {
-                let subs = list_subdirectories(Path::new(&path), self.config.show_hidden_files);
-                self.tree_children_cache.insert(path, subs);
-            }
-            ui.ctx().request_repaint();
+        // time, or the list was cleared by a refresh): the loader lists them and they show
+        // when it is done ([Claude] 1.0.14: no longer read on the UI thread).
+        for path in load_children {
+            self.request_tree_children(path);
         }
 
         if let Some(path) = toggle_expand {
@@ -338,12 +335,17 @@ impl HanapApp {
             } else {
                 self.tree_expanded.insert(path.clone());
                 if !self.tree_children_cache.contains_key(&path) {
-                    let subs =
-                        list_subdirectories(Path::new(&path), self.config.show_hidden_files);
-                    self.tree_children_cache.insert(path, subs);
+                    self.request_tree_children(path);
                 }
                 self.remember_tree_expanded();
             }
+        }
+    }
+
+    /// Asks the loader for a tree folder's subfolders (once while it is being listed).
+    pub(super) fn request_tree_children(&mut self, path: String) {
+        if self.tree_loading.insert(path.clone()) {
+            self.loader.load_tree(path, self.config.show_hidden_files);
         }
     }
 

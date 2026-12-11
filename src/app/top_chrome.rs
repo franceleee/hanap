@@ -453,7 +453,7 @@ impl HanapApp {
             self.go_up();
         }
         if do_refresh {
-            self.system_drives = list_system_drives();
+            self.request_drives();
             self.tree_children_cache.clear();
             self.folder_sizes.invalidate();
             self.refresh_active_tab();
@@ -560,7 +560,7 @@ impl HanapApp {
                     .cloned()
             });
         let has_selection = !selected_list.is_empty();
-        let can_paste = in_folder.is_some() && !get_clipboard_files().is_empty();
+        let can_paste = in_folder.is_some() && self.clipboard_holds_files();
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;

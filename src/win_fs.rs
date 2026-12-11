@@ -845,6 +845,7 @@ pub fn run_file_transfer_in_background(
     tx: Sender<BgEvent>,
 ) {
     thread::spawn(move || {
+        crate::util::lower_this_thread(crate::util::WorkPriority::Low);
         let dest_norm = normalize_windows_path(&dest_dir.to_string_lossy());
         if !dest_dir.exists() || !dest_dir.is_dir() {
             let _ = tx.send(BgEvent::FileTransferFinished {
@@ -1315,6 +1316,11 @@ pub fn watch_single_folder(dir: &Path, tx: Sender<BgEvent>) -> Option<Recommende
     }
 
     thread::spawn(move || {
+        crate::util::lower_this_thread(crate::util::WorkPriority::Low);
+        // [Claude] 1.0.14: a file being written (a download, a build) changes many times a
+        // second; reload the folder at most once a second.
+        const MIN_GAP: Duration = Duration::from_millis(1000);
+        let mut last_sent: Option<std::time::Instant> = None;
         while let Ok(ev) = raw_rx.recv() {
             let relevant = matches!(
                 ev.kind,
@@ -1323,9 +1329,16 @@ pub fn watch_single_folder(dir: &Path, tx: Sender<BgEvent>) -> Option<Recommende
             if !relevant {
                 continue;
             }
-            // Coalesce rapid bursts over ~200ms
-            thread::sleep(Duration::from_millis(200));
+            // Coalesce rapid bursts over ~250ms
+            thread::sleep(Duration::from_millis(250));
+            if let Some(t) = last_sent {
+                let since = t.elapsed();
+                if since < MIN_GAP {
+                    thread::sleep(MIN_GAP - since);
+                }
+            }
             while raw_rx.try_recv().is_ok() {}
+            last_sent = Some(std::time::Instant::now());
             if tx.send(BgEvent::ActiveDirChanged).is_err() {
                 break;
             }
@@ -1433,6 +1446,25 @@ pub fn clipboard_sequence() -> u32 {
     #[cfg(not(windows))]
     {
         0
+    }
+}
+
+/// True when the clipboard holds files. Asks Windows without opening the clipboard, so it never
+/// waits on another program that has it open ([Claude] 1.0.14: the Paste button used to open
+/// the clipboard on every frame).
+pub fn clipboard_has_files() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn IsClipboardFormatAvailable(format: u32) -> i32;
+        }
+        const CF_HDROP: u32 = 15;
+        unsafe { IsClipboardFormatAvailable(CF_HDROP) != 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 

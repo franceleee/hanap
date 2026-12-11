@@ -12,6 +12,7 @@ pub(super) fn launch_live_disk_search(
     tx: Sender<BgEvent>,
 ) {
     std::thread::spawn(move || {
+        crate::util::lower_this_thread(crate::util::WorkPriority::Low);
         let ignored_lower: HashSet<String> = ignored_names
             .iter()
             .map(|s| s.to_ascii_lowercase())

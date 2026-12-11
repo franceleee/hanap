@@ -27,6 +27,7 @@ pub fn run_duplicate_scan_in_background(
     tx: Sender<BgEvent>,
 ) {
     thread::spawn(move || {
+        crate::util::lower_this_thread(crate::util::WorkPriority::Background);
         let db = match Database::open(&db_path) {
             Ok(d) => d,
             Err(e) => {

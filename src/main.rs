@@ -37,6 +37,9 @@ fn main() -> eframe::Result<()> {
             eprintln!("Hanap: could not raise its own priority: {e}");
         }
     }
+    // [Claude] 1.0.14: the window's thread above Hanap's own workers, which lower themselves
+    // (util::lower_this_thread).
+    util::raise_ui_thread();
 
     // Optional folder/drive argument passed from Windows Explorer's "Open in Hanap" right-click menu.
     // "--select <file>" (used by Duplicates' Show in Hanap) opens a new window at the file's

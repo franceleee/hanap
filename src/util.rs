@@ -427,3 +427,43 @@ pub fn is_default_file_manager_installed() -> bool {
     let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
     text.contains("hanap")
 }
+
+/// How much a Hanap worker thread may compete with the window ([Claude] 1.0.14).
+#[derive(Clone, Copy)]
+pub enum WorkPriority {
+    /// Long jobs nobody waits on (indexing, duplicate scan, folder sizes, video previews):
+    /// Windows background mode, low CPU, disk and memory priority.
+    Background,
+    /// Work the user sees but that should still give way to the window (thumbnails, copies).
+    Low,
+}
+
+/// Lowers the calling thread. Hanap runs Above Normal, and every thread inherits that, so
+/// without this the background work competed with the window for the CPU.
+pub fn lower_this_thread(priority: WorkPriority) {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+            THREAD_PRIORITY_BELOW_NORMAL,
+        };
+        let level = match priority {
+            WorkPriority::Background => THREAD_MODE_BACKGROUND_BEGIN,
+            WorkPriority::Low => THREAD_PRIORITY_BELOW_NORMAL,
+        };
+        let _ = SetThreadPriority(GetCurrentThread(), level);
+    }
+    #[cfg(not(windows))]
+    let _ = priority;
+}
+
+/// Raises the window's own thread above Hanap's other threads.
+pub fn raise_ui_thread() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+        };
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    }
+}

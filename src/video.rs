@@ -309,6 +309,7 @@ pub fn probe_single_video_in_background(
     tx: Sender<BgEvent>,
 ) {
     thread::spawn(move || {
+        crate::util::lower_this_thread(crate::util::WorkPriority::Low);
         let res = probe_and_thumbnail(Path::new(&video_path), &thumbs_dir, &ffmpeg_dir, SPEED_FULL);
         if let Ok(db) = Database::open(&db_path) {
             let status = if res.ok { "ok" } else { "failed" };
@@ -344,6 +345,7 @@ pub fn probe_pending_videos_in_background(
     tx: Sender<BgEvent>,
 ) {
     thread::spawn(move || {
+        crate::util::lower_this_thread(crate::util::WorkPriority::Background);
         let db = match Database::open(&db_path) {
             Ok(d) => d,
             Err(e) => {
