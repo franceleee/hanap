@@ -226,7 +226,7 @@ impl HanapApp {
                     }
                     if ui
                         .checkbox(&mut self.config.reopen_last_tabs, "Reopen the folders that were open last time")
-                        .on_hover_text("On: Hanap starts with the tabs you had open when it last closed. Off: it starts at This PC. A folder opened from elsewhere (Win+E, Open in Hanap) always opens on its own.")
+                        .on_hover_text("On: closing windows one at a time brings back the last one closed; when all windows end at once (End task, Windows shutting down, a crash) every window comes back with its own tabs. Off: Hanap starts at This PC. Nothing reopens while another Hanap window is open, or when Hanap is opened at a folder from elsewhere (Win+E, Open in Hanap).")
                         .changed()
                     {
                         let _ = self.config.save();

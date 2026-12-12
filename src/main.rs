@@ -16,6 +16,7 @@ mod guide;
 mod guide_text;
 mod models;
 mod scanner;
+mod shared_file;
 #[cfg(windows)]
 mod shell_menu;
 mod theme;
@@ -24,6 +25,7 @@ mod ui_icons;
 mod util;
 mod video;
 mod win_fs;
+mod window_memory;
 
 use app::HanapApp;
 
@@ -47,7 +49,14 @@ fn main() -> eframe::Result<()> {
     // folder with that file selected.
     let args: Vec<String> = std::env::args().collect();
     let mut select_file: Option<String> = None;
-    let initial_folder = if args.get(1).map(|a| a == "--select").unwrap_or(false) {
+    // [Claude] 1.0.17: "--tabs <front> <tab>..." reopens one window of the last session
+    // (started by the first window, see window_memory.rs).
+    let mut restore: Option<(Vec<String>, usize)> = None;
+    let initial_folder = if args.get(1).is_some_and(|a| a == "--tabs") {
+        let front = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+        restore = Some((args.iter().skip(3).cloned().collect(), front));
+        None
+    } else if args.get(1).map(|a| a == "--select").unwrap_or(false) {
         select_file = args
             .get(2)
             .map(|s| s.trim().trim_matches('"').to_string())
@@ -89,6 +98,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Hanap",
         options,
-        Box::new(move |cc| Ok(Box::new(HanapApp::new(cc, initial_folder, select_file)))),
+        Box::new(move |cc| Ok(Box::new(HanapApp::new(cc, initial_folder, select_file, restore)))),
     )
 }

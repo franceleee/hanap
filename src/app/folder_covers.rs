@@ -65,6 +65,12 @@ impl HanapApp {
         }
     }
 
+    /// Cover choices may have changed in another window.
+    pub(super) fn covers_settings_changed(&mut self) {
+        self.covers.publish = true;
+        self.covers.invalidate();
+    }
+
     pub(super) fn covers_busy(&self) -> bool {
         self.covers.is_busy()
     }

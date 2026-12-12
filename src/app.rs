@@ -25,6 +25,7 @@ use crate::models::{
 use crate::scanner::{scan_drive_in_background, start_live_watcher};
 use crate::theme;
 use crate::thumbs::ThumbLoader;
+use crate::window_memory::{LastSession, SavedWindow, WindowMemory};
 use crate::util::{
     classify_extension, extract_drive_label, format_bytes, format_duration, format_resolution,
     format_timestamp, group_label_for, install_default_file_manager, install_windows_context_menu,
@@ -67,6 +68,7 @@ mod columns;
 mod item_menu;
 mod folder_views;
 mod folder_covers;
+mod shared_settings;
 mod overlays;
 #[cfg(test)]
 mod bench;
@@ -468,17 +470,76 @@ pub struct HanapApp {
     command_palette_focus: bool,
     command_palette_selected: usize,
 
-    /// Folder memory: the tabs (as config.last_tabs keys) and front tab last written to the config.
+    /// Folder memory: the tabs (as keys) and front tab last written to this window's file.
     saved_tabs_key: (Vec<String>, usize),
+    /// [Claude] 1.0.17: this window's entry in hanap_windows\ (None in headless tests).
+    window_memory: Option<WindowMemory>,
+    /// When the config file was last checked for other windows' changes.
+    last_config_check: Instant,
+    /// Font size and hidden-files setting last applied (to notice changes from other windows).
+    shared_seen: (f32, bool),
 }
 
 impl HanapApp {
+    /// `restore`: tabs (keys) and front tab handed over by the window that reopened the last
+    /// session (hanap.exe --tabs).
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         initial_folder: Option<String>,
         select_file: Option<String>,
+        restore: Option<(Vec<String>, usize)>,
     ) -> Self {
-        Self::with_config(&cc.egui_ctx, AppConfig::load(), initial_folder, select_file)
+        let config = AppConfig::load();
+        let (memory, last) = WindowMemory::start(&crate::window_memory::dir_next_to(&AppConfig::config_file_path()));
+        let opened_with_folder = initial_folder.as_deref().is_some_and(|f| !f.trim().is_empty());
+        let mut others: Vec<SavedWindow> = Vec::new();
+        let reopen = match restore {
+            Some(r) => Some(r),
+            None if opened_with_folder || !config.reopen_last_tabs => None,
+            None => match last {
+                LastSession::Windows(mut list) if !list.is_empty() => {
+                    let first = list.remove(0);
+                    others = list;
+                    Some((first.tabs, first.active))
+                }
+                // First start with 1.0.17: the tabs the old version saved.
+                LastSession::NothingSaved => Some((config.last_tabs.clone(), config.last_active_tab)),
+                _ => None,
+            },
+        };
+        let mut app = Self::with_config(&cc.egui_ctx, config, initial_folder, select_file, reopen);
+        app.window_memory = Some(memory);
+        let keys: Vec<String> = app.search_tabs.iter().map(|t| Self::tab_key(&t.location)).collect();
+        let active = app.active_search_tab;
+        if let Some(m) = app.window_memory.as_mut() {
+            m.save(keys, active);
+        }
+        if !others.is_empty() {
+            app.reopen_other_windows(others);
+        }
+        app
+    }
+
+    /// Starts one Hanap window per saved window (the last session's other windows).
+    fn reopen_other_windows(&mut self, windows: Vec<SavedWindow>) {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let mut opened = 0;
+        for w in windows {
+            let started = std::process::Command::new(&exe)
+                .arg("--tabs")
+                .arg(w.active.to_string())
+                .args(&w.tabs)
+                .spawn();
+            if started.is_ok() {
+                opened += 1;
+            }
+        }
+        self.status_line = format!(
+            "Reopened {} windows from last time.",
+            opened + 1
+        );
     }
 
     /// Builds the app on any egui context with a given config: the window, or the headless
@@ -488,6 +549,7 @@ impl HanapApp {
         config: AppConfig,
         initial_folder: Option<String>,
         select_file: Option<String>,
+        reopen: Option<(Vec<String>, usize)>,
     ) -> Self {
         theme::configure_fonts(egui_ctx);
 
@@ -538,13 +600,8 @@ impl HanapApp {
             _ => "Ready — browse This PC or search across your indexed drives.".to_string(),
         };
 
-        // Folder memory: with no folder to open, reopen the tabs that were open last time.
-        let opened_with_folder = initial_folder.as_deref().is_some_and(|f| !f.trim().is_empty());
-        let reopened = if !opened_with_folder && config.reopen_last_tabs {
-            Self::saved_tabs(&config)
-        } else {
-            None
-        };
+        // Folder memory: the tabs new() chose to reopen (window_memory.rs).
+        let reopened = reopen.and_then(|(keys, front)| Self::tabs_from_keys(&keys, front));
         let (search_tabs, active_search_tab, status_line) = match reopened {
             Some((locs, active)) => {
                 let n = locs.len();
@@ -572,6 +629,9 @@ impl HanapApp {
             active_search_tab,
             next_tab_id,
             saved_tabs_key: (Vec::new(), 0),
+            window_memory: None,
+            last_config_check: Instant::now(),
+            shared_seen: (0.0, false),
             focus_search_once: false,
             focus_address_once: false,
             last_grid_cols: 4,
@@ -672,6 +732,7 @@ impl HanapApp {
             app.search_tabs.iter().map(|t| Self::tab_key(&t.location)).collect(),
             app.active_search_tab,
         );
+        app.shared_seen = (app.config.ui_font_size, app.config.show_hidden_files);
         app.video_batch_speed
             .store(app.config.preview_scan_speed.as_u8(), AtomicOrdering::Relaxed);
         app.refresh_stats();
@@ -919,6 +980,7 @@ impl HanapApp {
         self.confirm_text_copy(ctx);
         self.sync_folder_view(ctx);
         self.remember_open_tabs(ctx);
+        self.take_settings_from_other_windows(ctx);
 
         self.frame_clock.mark("tabs and views");
         if self.search_tabs[self.active_search_tab].dirty {

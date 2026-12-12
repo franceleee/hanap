@@ -1479,7 +1479,7 @@ dependencies = [
 
 [[package]]
 name = "hanap"
-version = "1.0.16"
+version = "1.0.17"
 dependencies = [
  "arboard",
  "blake3",

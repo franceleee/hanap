@@ -1,4 +1,4 @@
-# Hanap 1.0.16 Guide
+# Hanap 1.0.17 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -72,7 +72,10 @@ Each tab browses its own folder. Ctrl+T opens a tab, Ctrl+W closes one, middle-c
 
 Tabs keep their own history for Back and Forward and their own search. The plus button at the end of the tab strip opens a new Seeker tab.
 
-Folder memory: Hanap remembers the tabs you have open and which one is in front, and reopens them the next time it starts. It saves them every time they change, so they come back after a crash too. Folders that are gone, or on a drive that is not plugged in, are skipped; if none are left, Hanap starts at This PC. When Hanap is opened at a folder from elsewhere (Win+E, Open in Hanap, Show in Hanap), that folder opens on its own. With several Hanap windows, the last one closed decides what reopens. Turn it off in Drives & Settings, Behavior: Reopen the folders that were open last time.
+Folder memory: every Hanap window remembers its own tabs and which one is in front, and saves them every time they change. Next time Hanap starts:
+- If you closed the windows one at a time, the window you closed last comes back.
+- If all windows ended at once (End task in Task Manager, Windows shutting down or restarting, or a crash), every one of them comes back as its own window with its own tabs. Windows closed within a few seconds of each other count as closed together.
+Windows open at the default size and place. Folders that are gone, or on a drive that is not plugged in, are skipped; a window with none left starts at This PC. Nothing is reopened when another Hanap window is already open, or when Hanap is opened at a folder from elsewhere (Win+E, Open in Hanap, Show in Hanap): that folder opens on its own. Turn it off in Drives & Settings, Behavior: Reopen the folders that were open last time.
 
 *Also searched as: new tab, close tab, multiple folders, folder memory, remember tabs, reopen folders, restore tabs, session*
 
@@ -85,6 +88,8 @@ One single panel on the right holding Preview, Quick Access, and This PC. Collap
 All three sections live together in one single right-hand panel: Preview on top by default, followed by Quick Access and This PC. Click any section title to fold it, or use the up and down arrows on each section header to reorder them however you like. Drag the panel edge to resize it. Alt+P toggles the Preview section, and the toolbar icons toggle Navigation and Preview.
 
 Hanap remembers what you fold and unfold: the panel sections, the folders you unfolded in the This PC tree, the Folders and Devices and drives groups on the This PC page, file groups (for example Today or Videos when you group by date or type) and Excluded folders in Duplicates. They stay that way when you come back, also after closing Hanap.
+
+All Hanap windows share these, like every other setting: fold something in one window and the others follow within a second. A window only saves what you changed in it, so with many windows open none of them undoes another's changes.
 
 *Also searched as: side panel, sidebar, left panel, collapse, fold, reorder, reposition, remember open, stay open, expand, unfold*
 

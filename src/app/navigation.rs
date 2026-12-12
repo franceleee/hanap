@@ -14,17 +14,23 @@ impl HanapApp {
 
     /// Folder memory: the tabs saved last time and which one was in front. Folders that are
     /// gone (deleted, or on a drive that is not plugged in) are skipped; None when none are left.
+    #[cfg(test)]
     pub(super) fn saved_tabs(config: &AppConfig) -> Option<(Vec<TabLocation>, usize)> {
+        Self::tabs_from_keys(&config.last_tabs, config.last_active_tab)
+    }
+
+    /// Tabs from saved keys (window_memory.rs or the old config.last_tabs).
+    pub(super) fn tabs_from_keys(keys: &[String], front: usize) -> Option<(Vec<TabLocation>, usize)> {
         let mut locs = Vec::new();
         let mut active = 0;
-        for (i, key) in config.last_tabs.iter().enumerate() {
+        for (i, key) in keys.iter().enumerate() {
             let loc = match key.as_str() {
                 "::thispc" => TabLocation::ThisPc,
                 "::all" => TabLocation::AllIndexed,
                 p if !p.is_empty() && Path::new(p).is_dir() => TabLocation::Folder(p.to_string()),
                 _ => continue,
             };
-            if i <= config.last_active_tab {
+            if i <= front {
                 active = locs.len();
             }
             locs.push(loc);
@@ -52,7 +58,16 @@ impl HanapApp {
         }
         let keys: Vec<String> = self.search_tabs.iter().map(|t| Self::tab_key(&t.location)).collect();
         self.saved_tabs_key = (keys.clone(), self.active_search_tab);
-        self.config.save_last_tabs(keys, self.active_search_tab);
+        // [Claude] 1.0.17: each window keeps its own file (window_memory.rs), so windows no
+        // longer overwrite each other's tabs, and a closed window is told apart from an ended one.
+        let active = self.active_search_tab;
+        if let Some(m) = self.window_memory.as_mut() {
+            if closing {
+                m.closing(keys, active);
+            } else {
+                m.save(keys, active);
+            }
+        }
     }
 
     pub(super) fn open_new_explorer_tab(&mut self, location: TabLocation) {

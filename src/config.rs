@@ -3,6 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::shared_file;
 
 use crate::folder_view::{FolderView, FolderViewException};
 use crate::models::{
@@ -155,6 +158,19 @@ pub struct AppConfig {
     /// holds the universal view, which is what gets saved.
     #[serde(skip)]
     pub universal_view_backup: Option<FolderView>,
+    /// [Claude] 1.0.17: the file as this window last read or wrote it (what save() compares
+    /// against to find this window's own changes).
+    #[serde(skip)]
+    pub baseline: Option<Value>,
+    /// The file's date and size when last read or written (reload_if_changed).
+    #[serde(skip)]
+    pub stamp: shared_file::Stamp,
+    /// Another config file than the one next to hanap.exe (tests).
+    #[serde(skip)]
+    pub file_override: Option<PathBuf>,
+    /// Set when settings from another window were taken in; the app clears it.
+    #[serde(skip)]
+    pub changed_elsewhere: bool,
     /// Ambient seasonal flourish effect.
     pub flourish_mode: FlourishMode,
     /// Base UI font size in logical pixels.
@@ -250,6 +266,10 @@ impl Default for AppConfig {
             sort_order: default_sort_order(),
             folder_view_exceptions: Vec::new(),
             universal_view_backup: None,
+            baseline: None,
+            stamp: None,
+            file_override: None,
+            changed_elsewhere: false,
             flourish_mode: FlourishMode::Auto,
             anim: crate::anim::AnimSettings::default(),
             ui_font_size: default_ui_font_size(),
@@ -349,63 +369,149 @@ impl AppConfig {
         PathBuf::from("hanap_config.json")
     }
 
+    /// [Claude] 1.0.17: reads the config shared by every Hanap window. A file that is being
+    /// swapped in is read again; one with a bad setting keeps all its other settings; an
+    /// unreadable file is copied aside before defaults are used, never silently replaced.
     pub fn load() -> Self {
-        let path = Self::config_file_path();
-        if let Ok(raw) = fs::read_to_string(&path) {
-            if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&raw) {
-                normalize_column_specs(&mut cfg.column_specs);
-                normalize_sidebar_order(&mut cfg.sidebar_order);
-                return cfg;
+        Self::load_from(&Self::config_file_path(), false)
+    }
+
+    /// `keep_path`: remember `path` as this config's file (tests; the window uses the default).
+    pub fn load_from(path: &Path, keep_path: bool) -> Self {
+        let mut unreadable = false;
+        for attempt in 0..5 {
+            match fs::read_to_string(path) {
+                Ok(raw) => {
+                    if let Some((mut cfg, disk)) = parse_lenient(&raw) {
+                        normalize_column_specs(&mut cfg.column_specs);
+                        normalize_sidebar_order(&mut cfg.sidebar_order);
+                        cfg.baseline = Some(disk);
+                        cfg.stamp = shared_file::stamp(path);
+                        if keep_path {
+                            cfg.file_override = Some(path.to_path_buf());
+                        }
+                        return cfg;
+                    }
+                    unreadable = true;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(_) => {}
+            }
+            if attempt < 4 {
+                std::thread::sleep(std::time::Duration::from_millis(40));
             }
         }
-        let cfg = Self::default();
+        if unreadable {
+            let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+            name.push(".unreadable");
+            let _ = fs::copy(path, path.with_file_name(name));
+        }
+        let mut cfg = Self::default();
+        if keep_path {
+            cfg.file_override = Some(path.to_path_buf());
+        }
         let _ = cfg.save();
         cfg
     }
 
-    /// Writes only the open tabs into the config file, keeping every other setting as it is
-    /// on disk, so a second Hanap window does not undo settings changed in the first.
-    pub fn save_last_tabs(&mut self, tabs: Vec<String>, active: usize) {
-        self.last_tabs = tabs.clone();
-        self.last_active_tab = active;
-        let path = Self::config_file_path();
-        let on_disk = fs::read_to_string(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<AppConfig>(&raw).ok());
-        match on_disk {
-            Some(mut disk) => {
-                disk.last_tabs = tabs;
-                disk.last_active_tab = active;
-                let _ = disk.save();
-            }
-            None => {
-                let _ = self.save();
-            }
-        }
+    fn file_path(&self) -> PathBuf {
+        self.file_override.clone().unwrap_or_else(Self::config_file_path)
     }
 
-    pub fn save(&self) -> Result<(), String> {
-        let path = Self::config_file_path();
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                let _ = fs::create_dir_all(parent);
-            }
+    /// [Claude] 1.0.17: saves what this window changed since it last read or wrote the file,
+    /// merged into what is on disk now, so dozens of windows never undo each other's settings.
+    /// Changes other windows made meanwhile are taken into this window too.
+    pub fn save(&mut self) -> Result<(), String> {
+        let path = self.file_path();
+        let mine = self.disk_value()?;
+        let _lock = shared_file::FileLock::acquire(&path);
+        let disk = fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')).ok())
+            .filter(|v| v.is_object());
+        let merged = match (disk, &self.baseline) {
+            (Some(d), Some(base)) => merge_values(d, base, &mine),
+            _ => mine.clone(),
+        };
+        let text = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
+        shared_file::write_atomic(&path, text.as_bytes())?;
+        self.stamp = shared_file::stamp(&path);
+        self.baseline = Some(merged.clone());
+        if merged != mine {
+            self.absorb(&merged);
         }
-        let json = self.disk_json()?;
-        fs::write(&path, json).map_err(|e| e.to_string())
+        Ok(())
+    }
+
+    /// [Claude] 1.0.17: takes in settings another window saved. True when something changed
+    /// (the app then refreshes what it keeps outside the config, see config_changed_elsewhere).
+    pub fn reload_if_changed(&mut self) -> bool {
+        let path = self.file_path();
+        let now = shared_file::stamp(&path);
+        if now.is_none() || now == self.stamp {
+            return false;
+        }
+        self.stamp = now;
+        let Some(disk) = fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')).ok())
+            .filter(|v| v.is_object())
+        else {
+            // Being swapped in: try again on the next check.
+            self.stamp = None;
+            return false;
+        };
+        if self.baseline.as_ref() == Some(&disk) {
+            return false;
+        }
+        let Ok(mine) = self.disk_value() else {
+            return false;
+        };
+        let merged = match &self.baseline {
+            Some(base) => merge_values(disk.clone(), base, &mine),
+            None => disk.clone(),
+        };
+        self.baseline = Some(disk);
+        self.absorb(&merged);
+        true
+    }
+
+    /// Replaces this window's settings with `v`, keeping what only lives in memory. While a
+    /// folder with its own view is on screen, its view stays on screen.
+    fn absorb(&mut self, v: &Value) {
+        let Some((mut fresh, _)) = parse_lenient_value(v.clone()) else {
+            return;
+        };
+        normalize_column_specs(&mut fresh.column_specs);
+        normalize_sidebar_order(&mut fresh.sidebar_order);
+        if self.universal_view_backup.is_some() {
+            let universal = FolderView::universal(&fresh);
+            FolderView::live(self, (self.sort_field, self.sort_order)).apply_to(&mut fresh);
+            fresh.universal_view_backup = Some(universal);
+        }
+        fresh.baseline = self.baseline.take();
+        fresh.stamp = self.stamp;
+        fresh.file_override = self.file_override.take();
+        fresh.changed_elsewhere = true;
+        *self = fresh;
     }
 
     /// The config as saved: with the universal view, also while an exception folder is shown.
-    pub fn disk_json(&self) -> Result<String, String> {
+    fn disk_value(&self) -> Result<Value, String> {
         match &self.universal_view_backup {
             Some(universal) => {
                 let mut cfg = self.clone();
                 universal.apply_to(&mut cfg);
-                serde_json::to_string_pretty(&cfg)
+                serde_json::to_value(&cfg)
             }
-            None => serde_json::to_string_pretty(self),
+            None => serde_json::to_value(self),
         }
         .map_err(|e| e.to_string())
+    }
+
+    #[cfg(test)]
+    pub fn disk_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(&self.disk_value()?).map_err(|e| e.to_string())
     }
 
     /// Whether the folding section `key` is open; `default` until it has been clicked.
@@ -434,6 +540,137 @@ impl AppConfig {
     }
 }
 
+/// Reads a config; a setting that does not fit (from another Hanap version, or damaged) falls
+/// back to its default instead of losing every other setting.
+fn parse_lenient(raw: &str) -> Option<(AppConfig, Value)> {
+    let v: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
+    let disk = v.clone();
+    parse_lenient_value(v).map(|(cfg, _)| (cfg, disk))
+}
+
+fn parse_lenient_value(v: Value) -> Option<(AppConfig, Value)> {
+    if !v.is_object() {
+        return None;
+    }
+    if let Ok(cfg) = serde_json::from_value::<AppConfig>(v.clone()) {
+        return Some((cfg, v));
+    }
+    let mut good = serde_json::to_value(AppConfig::default()).ok()?;
+    for (k, val) in v.as_object()? {
+        let mut trial = good.clone();
+        trial[k.as_str()] = val.clone();
+        if serde_json::from_value::<AppConfig>(trial.clone()).is_ok() {
+            good = trial;
+        }
+    }
+    let cfg = serde_json::from_value::<AppConfig>(good).ok()?;
+    Some((cfg, v))
+}
+
+/// [Claude] 1.0.17: `disk` (what is in the file now) plus what this window changed from
+/// `base` (what it last read or wrote) to `mine` (what it holds now). Lists and maps are
+/// merged entry by entry, so two windows changing different entries both keep theirs.
+fn merge_values(mut disk: Value, base: &Value, mine: &Value) -> Value {
+    let empty = Map::new();
+    let b = base.as_object().unwrap_or(&empty);
+    let (Some(d), Some(m)) = (disk.as_object_mut(), mine.as_object()) else {
+        return mine.clone();
+    };
+    for (k, mv) in m {
+        let bv = b.get(k);
+        if bv == Some(mv) {
+            continue;
+        }
+        match k.as_str() {
+            // Each window remembers its own tabs (window_memory.rs); these are no longer written.
+            "last_tabs" | "last_active_tab" => {}
+            "section_open" | "folder_cover_choices" => {
+                merge_map(d.entry(k.clone()).or_insert_with(|| Value::Object(Map::new())), bv, mv)
+            }
+            "tree_expanded" | "pinned_folders" | "duplicate_excluded_folders" | "ignored_folder_names" => {
+                merge_list(d.entry(k.clone()).or_insert_with(|| Value::Array(Vec::new())), bv, mv)
+            }
+            "folder_view_exceptions" => {
+                merge_keyed(d.entry(k.clone()).or_insert_with(|| Value::Array(Vec::new())), bv, mv)
+            }
+            _ => {
+                d.insert(k.clone(), mv.clone());
+            }
+        }
+    }
+    disk
+}
+
+fn merge_map(target: &mut Value, base: Option<&Value>, mine: &Value) {
+    let (Some(m), Some(t)) = (mine.as_object(), target.as_object_mut()) else {
+        *target = mine.clone();
+        return;
+    };
+    let empty = Map::new();
+    let b = base.and_then(|v| v.as_object()).unwrap_or(&empty);
+    for (k, v) in m {
+        if b.get(k) != Some(v) {
+            t.insert(k.clone(), v.clone());
+        }
+    }
+    for k in b.keys() {
+        if !m.contains_key(k) {
+            t.remove(k);
+        }
+    }
+}
+
+fn merge_list(target: &mut Value, base: Option<&Value>, mine: &Value) {
+    let (Some(m), Some(t)) = (mine.as_array(), target.as_array_mut()) else {
+        *target = mine.clone();
+        return;
+    };
+    let empty = Vec::new();
+    let b = base.and_then(|v| v.as_array()).unwrap_or(&empty);
+    let added: Vec<&Value> = m.iter().filter(|x| !b.contains(x)).collect();
+    let removed: Vec<&Value> = b.iter().filter(|x| !m.contains(x)).collect();
+    if added.is_empty() && removed.is_empty() {
+        // Only the order changed here (pins moved): this window's order wins.
+        *target = mine.clone();
+        return;
+    }
+    t.retain(|x| !removed.contains(&x));
+    for a in added {
+        if !t.contains(a) {
+            t.push(a.clone());
+        }
+    }
+}
+
+/// Lists of folders with settings (folder views): merged per folder.
+fn merge_keyed(target: &mut Value, base: Option<&Value>, mine: &Value) {
+    fn key(v: &Value) -> String {
+        crate::folder_view::folder_key(v.get("path").and_then(|p| p.as_str()).unwrap_or(""))
+    }
+    let (Some(m), Some(t)) = (mine.as_array(), target.as_array_mut()) else {
+        *target = mine.clone();
+        return;
+    };
+    let empty = Vec::new();
+    let b = base.and_then(|v| v.as_array()).unwrap_or(&empty);
+    for mv in m {
+        let k = key(mv);
+        if b.iter().any(|bv| key(bv) == k && bv == mv) {
+            continue;
+        }
+        match t.iter_mut().find(|tv| key(tv) == k) {
+            Some(tv) => *tv = mv.clone(),
+            None => t.push(mv.clone()),
+        }
+    }
+    for bv in b {
+        let k = key(bv);
+        if !m.iter().any(|mv| key(mv) == k) {
+            t.retain(|tv| key(tv) != k);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,5 +687,110 @@ mod tests {
         assert!(!back.is_section_open("sidebar:Preview", true));
         assert!(back.is_section_open("dup_excluded", false));
         assert_eq!(back.tree_expanded, cfg.tree_expanded);
+    }
+
+    fn temp_config(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hanap_cfg_{}_{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("hanap_config.json")
+    }
+
+    /// [Claude] 1.0.17: several windows saving the one config file never undo each other.
+    #[test]
+    fn many_windows_keep_each_others_settings() {
+        let path = temp_config("windows");
+        let mut a = AppConfig::load_from(&path, true);
+        let mut b = AppConfig::load_from(&path, true);
+        let mut c = AppConfig::load_from(&path, true);
+
+        a.remember_section("sidebar:Preview", false);
+        b.tree_expanded.push(r"E:\Photos".into());
+        b.save().unwrap();
+        assert!(!b.is_section_open("sidebar:Preview", true), "B takes in A's fold while saving");
+        c.remember_section("group:Category:Videos", false);
+        a.thumb_scale = 1.5;
+        a.save().unwrap();
+        b.pinned_folders.push(r"E:\Pinned".into());
+        b.save().unwrap();
+        c.folder_view_exceptions.push(FolderViewException {
+            path: r"E:\Own".into(),
+            include_subfolders: false,
+            view: FolderView::universal(&c),
+        });
+        c.save().unwrap();
+        b.view_mode = ViewMode::LargeIcons;
+        b.save().unwrap();
+
+        let fresh = AppConfig::load_from(&path, true);
+        assert!(!fresh.is_section_open("sidebar:Preview", true));
+        assert!(!fresh.is_section_open("group:Category:Videos", true));
+        assert_eq!(fresh.tree_expanded, vec![r"E:\Photos".to_string()]);
+        assert_eq!(fresh.thumb_scale, 1.5);
+        assert!(fresh.pinned_folders.contains(&r"E:\Pinned".to_string()));
+        assert_eq!(fresh.folder_view_exceptions.len(), 1);
+        assert_eq!(fresh.view_mode, ViewMode::LargeIcons);
+
+        // A window that saved nothing picks the changes up on its next check.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(a.reload_if_changed());
+        assert_eq!(a.view_mode, ViewMode::LargeIcons);
+        assert!(a.pinned_folders.contains(&r"E:\Pinned".to_string()));
+        assert!(a.changed_elsewhere);
+
+        // Removing works the same way: A unpins, B's other changes stay.
+        a.pinned_folders.retain(|p| p != r"E:\Pinned");
+        a.save().unwrap();
+        b.remember_section("thispc:drives", false);
+        let fresh = AppConfig::load_from(&path, true);
+        assert!(!fresh.pinned_folders.contains(&r"E:\Pinned".to_string()));
+        assert!(!fresh.is_section_open("thispc:drives", true));
+        assert_eq!(fresh.folder_view_exceptions.len(), 1);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A folder with its own view stays on screen when another window changes the universal view.
+    #[test]
+    fn own_view_on_screen_survives_other_windows() {
+        let path = temp_config("ownview");
+        let mut a = AppConfig::load_from(&path, true);
+        let mut b = AppConfig::load_from(&path, true);
+        a.universal_view_backup = Some(FolderView::universal(&a));
+        a.view_mode = ViewMode::SmallIcons;
+        b.thumb_scale = 1.8;
+        b.save().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(a.reload_if_changed());
+        assert_eq!(a.view_mode, ViewMode::SmallIcons, "the folder's own view stays on screen");
+        assert_eq!(a.universal_view_backup.as_ref().unwrap().thumb_scale, 1.8);
+        a.save().unwrap();
+        let fresh = AppConfig::load_from(&path, true);
+        assert_eq!(fresh.view_mode, ViewMode::Details, "the own view is not saved as the universal one");
+        assert_eq!(fresh.thumb_scale, 1.8);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// One bad setting does not cost all the others, and the file is kept aside, not replaced.
+    #[test]
+    fn a_bad_setting_keeps_the_rest() {
+        let path = temp_config("lenient");
+        let mut v = serde_json::to_value(AppConfig::default()).unwrap();
+        v["view_mode"] = Value::String("NoSuchView".into());
+        v["section_open"] = serde_json::json!({"sidebar:Preview": false});
+        v["pinned_folders"] = serde_json::json!([r"E:\Keep"]);
+        fs::write(&path, serde_json::to_string(&v).unwrap()).unwrap();
+        let cfg = AppConfig::load_from(&path, true);
+        assert_eq!(cfg.view_mode, ViewMode::Details);
+        assert!(!cfg.is_section_open("sidebar:Preview", true));
+        assert_eq!(cfg.pinned_folders, vec![r"E:\Keep".to_string()]);
+
+        fs::write(&path, "{ not json").unwrap();
+        let cfg = AppConfig::load_from(&path, true);
+        assert!(cfg.pinned_folders.is_empty());
+        assert_eq!(
+            fs::read_to_string(path.with_file_name("hanap_config.json.unreadable")).unwrap(),
+            "{ not json"
+        );
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

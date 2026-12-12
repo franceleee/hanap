@@ -111,7 +111,7 @@ fn navigation_under_load() {
     let _ = cfg.ensure_data_dirs();
 
     let ctx = egui::Context::default();
-    let mut app = HanapApp::with_config(&ctx, cfg, Some(watched_s.clone()), None);
+    let mut app = HanapApp::with_config(&ctx, cfg, Some(watched_s.clone()), None, None);
     let mut k = 0usize;
     let mut frame = |app: &mut HanapApp, nav: Option<&str>| -> f64 {
         k += 1;
