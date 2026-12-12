@@ -651,6 +651,7 @@ impl HanapApp {
             self.request_drives();
             self.tree_children_cache.clear();
             self.folder_sizes.invalidate();
+            self.invalidate_covers();
             self.refresh_active_tab();
         }
         if let Some(dir) = do_paste {

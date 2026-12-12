@@ -442,6 +442,64 @@ impl Database {
             .is_ok()
     }
 
+    /// [Claude] 1.0.16: the first picture or saved video frame (by name) directly in a folder,
+    /// for its cover. Pictures: the kinds the thumbnail loader decodes.
+    pub fn cover_in_folder(&self, folder: &str) -> Option<String> {
+        let exts = crate::folder_cover::PICTURE_EXTS
+            .iter()
+            .map(|e| format!("'{}'", e))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT CASE WHEN f.category = 'video' THEN v.thumb_path ELSE f.path END
+             FROM files f
+             LEFT JOIN videos v ON v.file_id = f.id
+             WHERE f.parent_dir = ?1 COLLATE NOCASE AND f.is_dir = 0
+               AND ((f.category = 'video' AND v.thumb_path IS NOT NULL AND v.thumb_path <> '')
+                    OR (f.category = 'image' AND lower(f.ext) IN ({})))
+             ORDER BY f.name COLLATE NOCASE
+             LIMIT 1",
+            exts
+        );
+        self.conn
+            .query_row(&sql, params![folder], |r| r.get::<_, String>(0))
+            .ok()
+    }
+
+    /// [Claude] 1.0.16: a folder's subfolders in the index, by name (for covers one level down).
+    pub fn subfolders_in_index(&self, folder: &str, limit: usize) -> Vec<String> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT path FROM files WHERE parent_dir = ?1 COLLATE NOCASE AND is_dir = 1
+             ORDER BY name COLLATE NOCASE LIMIT ?2",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map(params![folder, limit as i64], |r| r.get::<_, String>(0))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    /// [Claude] 1.0.16: the saved preview frame of one video (looked up by its folder, which is indexed).
+    pub fn video_frame_for(&self, path: &str) -> Option<String> {
+        let parent = parent_string(path);
+        self.conn
+            .query_row(
+                "SELECT v.thumb_path FROM files f JOIN videos v ON v.file_id = f.id
+                 WHERE f.parent_dir = ?1 COLLATE NOCASE AND f.path = ?2 COLLATE NOCASE
+                   AND v.thumb_path IS NOT NULL AND v.thumb_path <> ''",
+                params![parent, path],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+    }
+
+    #[cfg(test)]
+    pub fn id_for_test(&self, path: &str) -> i64 {
+        self.conn
+            .query_row("SELECT id FROM files WHERE path = ?1", params![path], |r| r.get(0))
+            .unwrap()
+    }
+
     pub fn rename_path(
         &mut self,
         old_path: &str,

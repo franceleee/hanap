@@ -1,4 +1,4 @@
-# Hanap 1.0.15 Guide
+# Hanap 1.0.16 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -128,9 +128,23 @@ Details shows columns you can sort, resize and choose (Columns button). Icon vie
 
 Ctrl + mouse wheel or the Zoom slider makes icons bigger or smaller. The icon itself grows; the gap around it stays small.
 
-Folders use the brushed metal art (Music, Pictures, Documents, Videos, Downloads and Desktop have their own). Files show a steel page with a coloured band for their kind and the extension written on it. Pictures and videos show their real thumbnail when one is available.
+Folders use the brushed metal art (Music, Pictures, Documents, Videos, Downloads and Desktop have their own). Files show a steel page with a coloured band for their kind and the extension written on it. Pictures and videos show their real thumbnail when one is available. A folder with pictures or videos in it shows one of them on its front (see Folder pictures).
 
 *Also searched as: bigger icons, zoom, icon size, make icons larger*
+
+### Folder pictures
+
+A folder shows a picture or video frame from inside it on its front, so you can see what it holds without opening it. Right-click a picture and choose Use as Folder Cover to pick it yourself.
+
+The picture fills the front of the folder and is cut to fit, never stretched and never over the edges. Hanap uses the first picture or video frame by name directly in the folder. If there is none, it looks in the folder's subfolders, one level down only. Folders without pictures or videos stay plain.
+
+To choose the picture yourself, right-click a picture or video and choose Use as Folder Cover: it goes on the folder it is in. Right-click that folder and choose Use Automatic Folder Cover to let Hanap pick again. Your choices are kept after closing Hanap.
+
+Videos show the preview frame from the video preview scan; a video without one is skipped. Pictures already shown elsewhere in Hanap are reused, not loaded again. Archive drives are never read for this: their folders use the saved list. F5 looks for the pictures again.
+
+Turn it off in Drives & Settings, Behavior: Show a picture from inside on folders. The Details view keeps its small symbols.
+
+*Also searched as: folder thumbnail, folder preview, what is inside a folder, folder cover, folder picture, thumbnail on folder, choose folder picture, set folder icon*
 
 ### One view for every folder
 

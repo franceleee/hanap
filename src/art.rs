@@ -71,6 +71,48 @@ pub fn paint_art(ui: &egui::Ui, a: Art, rect: Rect, tint: Color32) -> bool {
     true
 }
 
+/// [Claude] 1.0.16: the front panel of the folder art, as fractions of the 128 px picture.
+/// Measured on all seven folder pictures (they share it), just inside the metal rim.
+const FOLDER_FACE: [f32; 4] = [16.0 / 128.0, 47.0 / 128.0, 113.0 / 128.0, 102.0 / 128.0];
+
+/// Where a folder's front panel is when its art fills `rect` (square, centred, as paint_art).
+pub fn folder_face(rect: Rect) -> Rect {
+    let s = rect.width().min(rect.height());
+    let r = Rect::from_center_size(rect.center(), Vec2::splat(s));
+    Rect::from_min_max(
+        pos2(r.left() + s * FOLDER_FACE[0], r.top() + s * FOLDER_FACE[1]),
+        pos2(r.left() + s * FOLDER_FACE[2], r.top() + s * FOLDER_FACE[3]),
+    )
+}
+
+/// The part of a picture (as texture coordinates) that fills `face` edge to edge without
+/// spilling over or squashing: the middle of the picture, cut to the face's shape.
+pub fn cover_uv(picture: Vec2, face: Vec2) -> Rect {
+    let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    if picture.x <= 0.0 || picture.y <= 0.0 || face.x <= 0.0 || face.y <= 0.0 {
+        return full;
+    }
+    let pic_ratio = picture.x / picture.y;
+    let face_ratio = face.x / face.y;
+    if pic_ratio > face_ratio {
+        let w = face_ratio / pic_ratio;
+        Rect::from_min_max(pos2((1.0 - w) / 2.0, 0.0), pos2((1.0 + w) / 2.0, 1.0))
+    } else {
+        let h = pic_ratio / face_ratio;
+        Rect::from_min_max(pos2(0.0, (1.0 - h) / 2.0), pos2(1.0, (1.0 + h) / 2.0))
+    }
+}
+
+/// A folder with a picture from inside it filling its front panel.
+pub fn paint_folder_cover(ui: &egui::Ui, rect: Rect, name: &str, picture: &TextureHandle, tint: Color32) {
+    paint_art(ui, folder_art(name), rect, tint);
+    let face = folder_face(rect);
+    let p = ui.painter();
+    p.image(picture.id(), face, cover_uv(picture.size_vec2(), face.size()), tint);
+    let edge = Color32::from_black_alpha(150).linear_multiply(tint.a() as f32 / 255.0);
+    p.rect_stroke(face, 0.0, Stroke::new(1.0_f32, edge));
+}
+
 fn category_color(cat: &str) -> Color32 {
     match cat {
         "video" => Color32::from_rgb(92, 164, 255),
@@ -145,4 +187,26 @@ pub fn paint_item(ui: &egui::Ui, rect: Rect, name: &str, ext: &str, cat: &str, i
         }
     }
     paint_file(ui, rect, ext, cat, tint);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cover_fills_the_face_without_spilling() {
+        // A wide picture keeps its full height and loses its sides equally.
+        let uv = cover_uv(Vec2::new(400.0, 100.0), Vec2::new(200.0, 100.0));
+        assert!((uv.width() - 0.5).abs() < 1e-5 && (uv.height() - 1.0).abs() < 1e-5);
+        assert!((uv.center().x - 0.5).abs() < 1e-5);
+        // A tall picture keeps its full width.
+        let uv = cover_uv(Vec2::new(100.0, 400.0), Vec2::new(200.0, 100.0));
+        assert!((uv.width() - 1.0).abs() < 1e-5 && (uv.height() - 0.125).abs() < 1e-5);
+        // The face stays inside the art's square.
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), Vec2::new(256.0, 128.0));
+        let face = folder_face(rect);
+        let square = Rect::from_center_size(rect.center(), Vec2::splat(128.0));
+        assert!(square.contains_rect(face));
+        assert_eq!(face.width(), 97.0);
+    }
 }

@@ -118,6 +118,12 @@ pub struct AppConfig {
     /// without a folder to open.
     #[serde(default = "default_true")]
     pub reopen_last_tabs: bool,
+    /// [Claude] 1.0.16: folders show a picture from inside them on their front.
+    #[serde(default = "default_true")]
+    pub show_folder_covers: bool,
+    /// Covers picked with "Use as Folder Cover": folder (folder_cover::cover_key) to picture or video.
+    #[serde(default)]
+    pub folder_cover_choices: BTreeMap<String, String>,
     /// Tabs open when Hanap last closed: a folder path, or "::thispc" / "::all".
     #[serde(default)]
     pub last_tabs: Vec<String>,
@@ -232,6 +238,8 @@ impl Default for AppConfig {
             show_item_checkboxes: false,
             single_click_open: false,
             reopen_last_tabs: true,
+            show_folder_covers: true,
+            folder_cover_choices: BTreeMap::new(),
             last_tabs: Vec::new(),
             last_active_tab: 0,
             pinned_folders: Vec::new(),

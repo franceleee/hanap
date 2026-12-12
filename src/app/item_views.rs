@@ -576,6 +576,9 @@ impl HanapApp {
             }
         }
 
+        if rec.is_dir && self.paint_folder_with_cover(ui, rec, thumb_box, 128, Color32::WHITE) {
+            return;
+        }
         crate::art::paint_item(ui, thumb_box, &rec.name, &rec.ext, &rec.category, rec.is_dir, Color32::WHITE);
     }
 
@@ -871,7 +874,10 @@ impl HanapApp {
                 } else {
                     Color32::WHITE
                 };
-                crate::art::paint_item(ui, thumb_box, &rec.name, &rec.ext, &rec.category, rec.is_dir, tint);
+                // [Claude] 1.0.16: a folder shows a picture from inside it on its front.
+                if !(rec.is_dir && self.paint_folder_with_cover(ui, &rec, thumb_box, thumb_cap, tint)) {
+                    crate::art::paint_item(ui, thumb_box, &rec.name, &rec.ext, &rec.category, rec.is_dir, tint);
+                }
             }
 
             crate::anim::paint_sheen(ui, thumb_box, sheen_t);

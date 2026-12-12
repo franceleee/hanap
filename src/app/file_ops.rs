@@ -109,6 +109,7 @@ impl HanapApp {
         }
         if trashed > 0 {
             self.folder_sizes.invalidate();
+            self.invalidate_covers();
             self.status_line = if let Some(err) = last_err {
                 format!("Moved {} item(s) to Recycle Bin (warning: {})", trashed, err)
             } else {
@@ -152,6 +153,7 @@ impl HanapApp {
         }
         if deleted > 0 {
             self.folder_sizes.invalidate();
+            self.invalidate_covers();
             self.status_line = format!("Permanently deleted {} item(s).", deleted);
             self.refresh_stats();
             self.mark_all_tabs_dirty();
@@ -280,6 +282,8 @@ impl HanapApp {
                 }
                 ItemAction::ExcludeFromDuplicates(folder) => self.exclude_from_duplicates(&folder),
                 ItemAction::ToggleOwnView(folder) => self.toggle_own_view(&folder),
+                ItemAction::SetFolderCover { folder, picture } => self.set_folder_cover(&folder, &picture),
+                ItemAction::ClearFolderCover(folder) => self.clear_folder_cover(&folder),
                 ItemAction::WindowsMenu(paths) => self.show_windows_menu(paths),
                 ItemAction::CopyText(text, label) => {
                     ctx.copy_text(text);
@@ -488,6 +492,7 @@ impl HanapApp {
                     let _ = db.rename_path(old_path, &new_path, &final_name, &new_ext, &new_cat);
                 }
                 self.folder_sizes.invalidate();
+                self.invalidate_covers();
                 if let Some(parent) = parent_of_path(old_path) {
                     self.invalidate_tree_cache_for(&parent);
                 }

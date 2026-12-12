@@ -27,6 +27,8 @@ impl HanapApp {
             }
         }
 
+        self.drain_covers(ctx);
+
         while let Ok(ev) = self.bg_rx.try_recv() {
             match ev {
                 BgEvent::ScanProgress { drive, scanned } => {
@@ -42,6 +44,7 @@ impl HanapApp {
                         drive, total_indexed, removed
                     );
                     self.folder_sizes.invalidate();
+                    self.invalidate_covers();
                     need_refresh = true;
                     need_stats = true;
                 }
@@ -178,6 +181,7 @@ impl HanapApp {
                 BgEvent::FileOpFinished { message, dest_dir } => {
                     self.status_line = message;
                     self.folder_sizes.invalidate();
+                    self.invalidate_covers();
                     self.finish_cut();
                     self.invalidate_tree_cache_for(&dest_dir);
                     self.request_drives();
@@ -195,6 +199,7 @@ impl HanapApp {
                     self.active_transfer = None;
                     self.status_line = message;
                     self.folder_sizes.invalidate();
+                    self.invalidate_covers();
                     if !moved_pairs.is_empty() {
                         self.undo_stack.push(UndoOp::Move { pairs: moved_pairs });
                         self.redo_stack.clear();
@@ -278,6 +283,7 @@ impl HanapApp {
         }
 
         if !self.pending_thumbs.is_empty()
+            || self.covers_busy()
             || self.active_transfer.is_some()
             || self.search_tabs.iter().any(|t| t.is_live_searching)
         {

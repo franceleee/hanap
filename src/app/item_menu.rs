@@ -1,6 +1,7 @@
 //! [Claude] 1.0.7: Right-click menu on files and folders. Moved out of app.rs unchanged.
 
 use super::*;
+use super::folder_covers::has_chosen_cover;
 
 pub(super) fn attach_item_context_menu(
     resp: &egui::Response,
@@ -63,6 +64,10 @@ pub(super) fn attach_item_context_menu(
                 actions.push(ItemAction::ToggleOwnView(rec.path.clone()));
                 ui.close_menu();
             }
+            if has_chosen_cover(ui.ctx(), &rec.path) && ui.button("🖼 Use Automatic Folder Cover").clicked() {
+                actions.push(ItemAction::ClearFolderCover(rec.path.clone()));
+                ui.close_menu();
+            }
         } else {
             if ui.button("🔍 Open Parent Folder").clicked() {
                 actions.push(ItemAction::OpenFolderInCurrentTab(rec.parent_dir.clone()));
@@ -70,6 +75,19 @@ pub(super) fn attach_item_context_menu(
             }
             if ui.button("➕ Open Parent in New Tab").clicked() {
                 actions.push(ItemAction::OpenFolderInNewTab(rec.parent_dir.clone()));
+                ui.close_menu();
+            }
+            if crate::folder_cover::can_be_cover(&rec.category, &rec.ext)
+                && !rec.parent_dir.is_empty()
+                && ui
+                    .button("🖼 Use as Folder Cover")
+                    .on_hover_text("Show this on the front of the folder it is in.")
+                    .clicked()
+            {
+                actions.push(ItemAction::SetFolderCover {
+                    folder: rec.parent_dir.clone(),
+                    picture: rec.path.clone(),
+                });
                 ui.close_menu();
             }
         }

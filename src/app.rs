@@ -66,6 +66,7 @@ mod live_search;
 mod columns;
 mod item_menu;
 mod folder_views;
+mod folder_covers;
 mod overlays;
 #[cfg(test)]
 mod bench;
@@ -282,6 +283,10 @@ enum ItemAction {
     ExcludeFromDuplicates(String),
     /// Give a folder its own view, or make it use the universal view again.
     ToggleOwnView(String),
+    /// Show this picture or video on its folder's front.
+    SetFolderCover { folder: String, picture: String },
+    /// Let the folder pick its cover by itself again.
+    ClearFolderCover(String),
     /// The clicked item first, then the rest of the selection.
     WindowsMenu(Vec<String>),
 }
@@ -340,6 +345,8 @@ pub struct HanapApp {
 
     // Async texture & thumbnail loading
     thumb_loader: ThumbLoader,
+    /// Folder covers: which picture each folder shows (folder_covers.rs).
+    covers: folder_covers::Covers,
     pending_thumbs: HashSet<String>,
     textures: HashMap<String, TextureHandle>,
     failed_textures: HashSet<String>,
@@ -569,6 +576,7 @@ impl HanapApp {
             focus_address_once: false,
             last_grid_cols: 4,
             thumb_loader: ThumbLoader::new(),
+            covers: folder_covers::Covers::new(egui_ctx.clone()),
             pending_thumbs: HashSet::new(),
             textures: HashMap::new(),
             failed_textures: HashSet::new(),
@@ -981,6 +989,7 @@ impl HanapApp {
                 self.request_drives();
                 self.tree_children_cache.clear();
                 self.folder_sizes.invalidate();
+                self.invalidate_covers();
                 self.refresh_active_tab();
                 self.status_line = "Refreshed.".to_string();
             }

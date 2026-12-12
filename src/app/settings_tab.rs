@@ -218,6 +218,13 @@ impl HanapApp {
                         let _ = self.config.save();
                     }
                     if ui
+                        .checkbox(&mut self.config.show_folder_covers, "Show a picture from inside on folders")
+                        .on_hover_text("On: a folder shows one picture or video frame from inside it (or from a subfolder one level down) on its front. Right-click a picture and choose Use as Folder Cover to pick it yourself. Archive drives are never read for this. Off: plain folders.")
+                        .changed()
+                    {
+                        let _ = self.config.save();
+                    }
+                    if ui
                         .checkbox(&mut self.config.reopen_last_tabs, "Reopen the folders that were open last time")
                         .on_hover_text("On: Hanap starts with the tabs you had open when it last closed. Off: it starts at This PC. A folder opened from elsewhere (Win+E, Open in Hanap) always opens on its own.")
                         .changed()
