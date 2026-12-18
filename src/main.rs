@@ -11,6 +11,7 @@ mod duplicates;
 mod flourish;
 mod folder_cover;
 mod folder_view;
+mod font_preview;
 mod foldersize;
 mod guide;
 mod guide_text;

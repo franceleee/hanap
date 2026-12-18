@@ -490,6 +490,9 @@ pub struct HanapApp {
     appearance_unsaved: bool,
     /// Filter typed in the font drop-down.
     font_filter: String,
+    /// [Claude] 1.0.21: font names drawn in their own font (font_preview.rs).
+    font_previews: crate::font_preview::FontPreviewWorker,
+    font_preview_tex: HashMap<String, (Option<TextureHandle>, bool)>,
     /// [Claude] 1.0.20: programs that open each file type (opens_with.rs).
     open_with: crate::open_with::OpenWithWorker,
     openers: HashMap<String, Vec<opens_with::Opener>>,
@@ -649,6 +652,8 @@ impl HanapApp {
             last_windows_colors_check: Instant::now(),
             appearance_unsaved: false,
             font_filter: String::new(),
+            font_previews: crate::font_preview::FontPreviewWorker::new(),
+            font_preview_tex: HashMap::new(),
             open_with: crate::open_with::OpenWithWorker::new(),
             openers: HashMap::new(),
             focus_search_once: false,

@@ -354,6 +354,58 @@ fn appearance_screens() {
     app.config.ui_font_size = 15.0;
     app.config.appearance.ui_font = "Georgia".into();
     shoot(&mut app, "08_settings_fonts_georgia", 1000);
+    // Open the Interface font list with a pretend click on it and let the names draw.
+    let out = frame(&ctx, &mut app);
+    canvas.draw(&ctx, out.clone());
+    let target = texts(&out).into_iter().find(|(_, s)| s == "Georgia").map(|(r, _)| r.center());
+    if let Some(p) = target {
+        for ev in [
+            egui::Event::PointerMoved(p),
+            egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() },
+            egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() },
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1380.0, 860.0))),
+                events: vec![ev],
+                ..Default::default()
+            };
+            let out = ctx.run(input, |c| app.update_frame(c));
+            canvas.draw(&ctx, out);
+        }
+        // Pointer away so nothing is hovered, then let the previews arrive.
+        let started = Instant::now();
+        let mut img = None;
+        while started.elapsed() < Duration::from_secs(4) {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1380.0, 860.0))),
+                events: vec![egui::Event::PointerMoved(egui::pos2(1300.0, 800.0))],
+                ..Default::default()
+            };
+            theme::apply_appearance(&ctx, &app.config.appearance, app.config.ui_font_size);
+            let out = ctx.run(input, |c| app.update_frame(c));
+            img = Some(canvas.draw(&ctx, out));
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        img.unwrap().save(shots.join("10_font_list.png")).unwrap();
+        app.font_filter = "ding".into();
+        let started = Instant::now();
+        let mut img = None;
+        while started.elapsed() < Duration::from_secs(3) {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1380.0, 860.0))),
+                events: vec![egui::Event::PointerMoved(egui::pos2(1300.0, 800.0))],
+                ..Default::default()
+            };
+            let out = ctx.run(input, |c| app.update_frame(c));
+            img = Some(canvas.draw(&ctx, out));
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        img.unwrap().save(shots.join("11_font_list_symbols.png")).unwrap();
+        println!(
+            "previews drawn: {:?}",
+            app.font_preview_tex.iter().map(|(k, v)| (k.clone(), v.0.is_some(), v.1)).collect::<Vec<_>>()
+        );
+    }
     drop(app);
     if let Ok(dir) = std::env::var("HANAP_MODEL_DIR") {
         let mut cfg = AppConfig::load_from(&root.join("hanap_config2.json"), true);

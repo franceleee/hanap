@@ -186,20 +186,37 @@ impl HanapApp {
         } else {
             current.clone()
         };
+        self.drain_font_previews(ui.ctx());
         let mut pick: Option<String> = None;
+        let mut wanted: Vec<String> = Vec::new();
+        let row_h = 30.0;
         let filter = &mut self.font_filter;
+        let previews = &self.font_preview_tex;
         egui::ComboBox::from_id_salt(("font_pick", slot.label()))
             .selected_text(shown)
-            .width(230.0)
-            .height(360.0)
+            .width(260.0)
+            .height(420.0)
             .show_ui(ui, |ui| {
-                let r = ui.add(egui::TextEdit::singleline(filter).hint_text("Type to filter").desired_width(210.0));
+                let r = ui.add(egui::TextEdit::singleline(filter).hint_text("Type to filter").desired_width(240.0));
                 crate::ui_icons::text_menu(&r, filter);
                 if !r.has_focus() && filter.is_empty() {
                     r.request_focus();
                 }
                 ui.separator();
-                if ui.selectable_label(current.is_empty(), slot.default_name()).clicked() {
+                // The default entry, written in the default font where it has one.
+                let default_family = match slot {
+                    FontSlot::Interface => Some("Segoe UI"),
+                    FontSlot::Code => ["Cascadia Mono", "Consolas"].into_iter().find(|f| theme::find_font(f).is_some()),
+                    FontSlot::Files => None,
+                };
+                let default_preview = default_family.and_then(|f| previews.get(f));
+                let (clicked, visible) = font_row(ui, slot.default_name(), default_preview, current.is_empty(), row_h);
+                if visible && default_preview.is_none() {
+                    if let Some(f) = default_family {
+                        wanted.push(f.to_string());
+                    }
+                }
+                if clicked {
                     pick = Some(String::new());
                 }
                 let needle = filter.trim().to_lowercase();
@@ -207,11 +224,25 @@ impl HanapApp {
                     if !needle.is_empty() && !f.family.to_lowercase().contains(&needle) {
                         continue;
                     }
-                    if ui.selectable_label(f.family.eq_ignore_ascii_case(&current), &f.family).clicked() {
+                    let selected = f.family.eq_ignore_ascii_case(&current);
+                    let preview = previews.get(&f.family);
+                    let (clicked, visible) = font_row(ui, &f.family, preview, selected, row_h);
+                    if visible && preview.is_none() {
+                        wanted.push(f.family.clone());
+                    }
+                    if clicked {
                         pick = Some(f.family.clone());
                     }
                 }
             });
+        // Only names on screen are drawn, a few per frame, so opening the list stays instant.
+        let px = 20.0 * ui.ctx().pixels_per_point();
+        for fam in wanted {
+            self.font_previews.request(&fam, px);
+        }
+        if self.font_previews.waiting() {
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
+        }
         match pick {
             Some(p) if p != current => {
                 *slot.family(&mut self.config.appearance) = p;
@@ -262,6 +293,68 @@ impl HanapApp {
             }
         }
     }
+}
+
+impl HanapApp {
+    fn drain_font_previews(&mut self, ctx: &Context) {
+        while let Some(p) = self.font_previews.try_recv() {
+            let tex = p.image.map(|img| ctx.load_texture(format!("fontname_{}", p.family), img, egui::TextureOptions::LINEAR));
+            self.font_preview_tex.insert(p.family, (tex, p.symbol));
+        }
+    }
+}
+
+/// One font in the list: its name written in that font. A symbol font shows its name in the
+/// normal font with a sample of its symbols beside it. Returns (clicked, on screen).
+fn font_row(
+    ui: &mut egui::Ui,
+    family: &str,
+    preview: Option<&(Option<TextureHandle>, bool)>,
+    selected: bool,
+    row_h: f32,
+) -> (bool, bool) {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width().max(240.0), row_h), egui::Sense::click());
+    let visible = ui.is_rect_visible(rect);
+    if !visible {
+        return (resp.clicked(), false);
+    }
+    if selected {
+        ui.painter().rect_filled(rect, 0.0, theme::bg_selected());
+    } else if resp.hovered() {
+        ui.painter().rect_filled(rect, 0.0, theme::bg_hover());
+    }
+    let col = if selected || resp.hovered() { theme::text_strong() } else { theme::text_primary() };
+    let left = rect.left() + 6.0;
+    let ppp = ui.ctx().pixels_per_point();
+    let paint_tex = |ui: &egui::Ui, t: &TextureHandle, x: f32| {
+        let size = t.size_vec2() / ppp;
+        let max_w = (rect.right() - x - 4.0).max(10.0);
+        let w = size.x.min(max_w);
+        let r = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - size.y / 2.0), Vec2::new(w, size.y));
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(w / size.x, 1.0));
+        ui.painter().with_clip_rect(rect).image(t.id(), r, uv, col);
+    };
+    let plain = |ui: &egui::Ui, text: &str, c: Color32| {
+        ui.painter().text(egui::pos2(left, rect.center().y), egui::Align2::LEFT_CENTER, text, egui::TextStyle::Body.resolve(ui.style()), c)
+    };
+    match preview {
+        Some((Some(t), false)) if !family.contains("(default)") => paint_tex(ui, t, left),
+        // The default entry: the font's own picture plus "(default)".
+        Some((Some(t), false)) => {
+            paint_tex(ui, t, left);
+            let x = left + t.size_vec2().x / ppp + 6.0;
+            ui.painter().text(egui::pos2(x, rect.center().y), egui::Align2::LEFT_CENTER, "(default)", egui::TextStyle::Small.resolve(ui.style()), theme::text_muted());
+        }
+        Some((Some(t), true)) => {
+            let r = plain(ui, family, col);
+            paint_tex(ui, t, r.right() + 12.0);
+        }
+        // Not drawn yet, or a font that cannot be read: the name in the normal font, faint.
+        _ => {
+            plain(ui, family, theme::text_muted());
+        }
+    }
+    (resp.on_hover_text(family).clicked(), true)
 }
 
 /// One row of small squares showing the colours in use.

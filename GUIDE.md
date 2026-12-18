@@ -1,4 +1,4 @@
-# Hanap 1.0.20 Guide
+# Hanap 1.0.21 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -279,7 +279,7 @@ Drives & Settings, Appearance: pick a colour scheme or follow Windows, change an
 
 Colours: Follow Windows uses Windows' light or dark app mode and your accent colour, and follows a change made in Windows Settings within a few seconds. The presets are Slate (Hanap's original), Midnight, Graphite, Light, Paper and High contrast. Open Edit colours to change any of the 18 colours by clicking it or typing its #rrggbb code; that switches to Custom, starting from the colours on screen. Custom is kept when you pick a preset, so you can switch back to it.
 
-Fonts: three settings, each any font installed in Windows. Interface is menus, buttons, panels, tabs and dialogs. File list is file and folder names and the columns beside them in every view (Same as interface, or its own size). SQL and code is the SQL Playground. Type in a font list to filter it. Headings use the font's bold face when it has one. A font that is uninstalled later falls back to the default and says so. Characters a font does not have (symbols, other alphabets) come from Segoe UI.
+Fonts: three settings, each any font installed in Windows. Interface is menus, buttons, panels, tabs and dialogs. File list is file and folder names and the columns beside them in every view (Same as interface, or its own size). SQL and code is the SQL Playground. In the font lists every name is written in its own font, so you see each one before picking it; a symbol font (Wingdings and the like) shows its name in the normal font with a sample of its pictures beside it. Type in a font list to filter it. Headings use the font's bold face when it has one. A font that is uninstalled later falls back to the default and says so. Characters a font does not have (symbols, other alphabets) come from Segoe UI.
 
 Sizes go from 8 to 32: smaller is hard to read, and larger no longer fits the bars and rows. Click a size to type one, or drag it. Rows, tiles and icon cards grow with the file list size so names never sit on each other.
 
