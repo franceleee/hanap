@@ -232,5 +232,9 @@ pub fn apply_theme(ctx: &Context, base_font_size: f32) {
     visuals.widgets.open.expansion = 0.0;
 
     style.visuals = visuals;
-    ctx.set_style(style);
+    // [Claude] 1.0.18: a widget answers only where it is drawn. egui's default (5) let a button
+    // light up and take the click while the pointer was up to 5 points outside it.
+    style.interaction.interact_radius = 0.0;
+    // Into both of egui's styles, so a Windows light/dark switch while Hanap runs keeps this look.
+    ctx.all_styles_mut(|s| *s = style.clone());
 }

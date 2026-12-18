@@ -16,7 +16,7 @@ pub const ENTRIES: &[Entry] = &[
         section: "Start here",
         title: "What Hanap is",
         short: "Hanap is a fast file browser and search tool for Windows 10 and 11. Seeker browses folders, search finds files across your indexed drives in an instant.",
-        long: "Hanap has five tabs along the top: Seeker (browse folders and drives), Duplicates (find exact copies), SQL Playground (practice SQL on your own file list), Drives & Settings, and Guide. The window title follows the folder you are in. A single right-hand panel holds Preview, Quick Access, and This PC (all collapsible and reorderable). Everything you click while browsing is a symbol button; hover any of them to see its name and shortcut.",
+        long: "Hanap has five tabs along the top: Seeker (browse folders and drives), Duplicates (find exact copies), SQL Playground (practice SQL on your own file list), Drives & Settings, and Guide. The window title follows the folder you are in. A single right-hand panel holds Preview, Quick Access, and This PC (all collapsible and reorderable). Everything you click while browsing is a symbol button; hover any of them to see its name and shortcut. A button lights up and takes a click only while the pointer is on the button itself.",
         aka: &["what is this", "overview", "about"],
     },
     Entry {

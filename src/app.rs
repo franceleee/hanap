@@ -72,6 +72,8 @@ mod shared_settings;
 mod overlays;
 #[cfg(test)]
 mod bench;
+#[cfg(test)]
+mod hit_probe;
 mod loader;
 mod perf;
 use live_search::*;

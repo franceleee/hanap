@@ -1,4 +1,4 @@
-# Hanap 1.0.17 Guide
+# Hanap 1.0.18 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -8,7 +8,7 @@ Open it inside Hanap with F1 or the Guide tab. This file is generated from src/g
 
 Hanap is a fast file browser and search tool for Windows 10 and 11. Seeker browses folders, search finds files across your indexed drives in an instant.
 
-Hanap has five tabs along the top: Seeker (browse folders and drives), Duplicates (find exact copies), SQL Playground (practice SQL on your own file list), Drives & Settings, and Guide. The window title follows the folder you are in. A single right-hand panel holds Preview, Quick Access, and This PC (all collapsible and reorderable). Everything you click while browsing is a symbol button; hover any of them to see its name and shortcut.
+Hanap has five tabs along the top: Seeker (browse folders and drives), Duplicates (find exact copies), SQL Playground (practice SQL on your own file list), Drives & Settings, and Guide. The window title follows the folder you are in. A single right-hand panel holds Preview, Quick Access, and This PC (all collapsible and reorderable). Everything you click while browsing is a symbol button; hover any of them to see its name and shortcut. A button lights up and takes a click only while the pointer is on the button itself.
 
 *Also searched as: what is this, overview, about*
 
