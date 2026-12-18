@@ -114,14 +114,14 @@ pub(super) fn attach_item_context_menu(
             ui.close_menu();
         }
         if ui
-            .button(RichText::new("🗑 Move to Recycle Bin (Del)").color(theme::DANGER))
+            .button(RichText::new("🗑 Move to Recycle Bin (Del)").color(theme::danger()))
             .clicked()
         {
             actions.push(ItemAction::Trash(target_paths.clone()));
             ui.close_menu();
         }
         if ui
-            .button(RichText::new("⚠ Delete Permanently (Shift+Del)").color(theme::DANGER))
+            .button(RichText::new("⚠ Delete Permanently (Shift+Del)").color(theme::danger()))
             .clicked()
         {
             actions.push(ItemAction::RequestPermanentDelete(target_paths.clone()));

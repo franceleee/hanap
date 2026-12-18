@@ -96,7 +96,7 @@ impl HanapApp {
             ui.add_space(24.0);
             ui.label(
                 RichText::new("Click a drive or double-click to browse its folders and files.")
-                    .color(Color32::GRAY),
+                    .color(theme::text_muted()),
             );
             return;
         }
@@ -108,7 +108,7 @@ impl HanapApp {
                 RichText::new(
                     "Click any file, folder, or video (or use ↑/↓ arrow keys) to see its preview and details.",
                 )
-                .color(Color32::GRAY),
+                .color(theme::text_muted()),
             );
             return;
         }
@@ -155,7 +155,7 @@ impl HanapApp {
 
         let preview_path = if rec.category == "video" {
             rec.thumb_path.clone()
-        } else if rec.category == "image" {
+        } else if rec.category == "image" || crate::thumbs::is_model(&rec.ext) {
             Some(rec.path.clone())
         } else {
             None
@@ -181,7 +181,7 @@ impl HanapApp {
                 ui.label("Grabbing video frame...");
             } else if !self.ffmpeg_status.0 {
                 ui.colored_label(
-                    Color32::from_rgb(255, 195, 100),
+                    theme::warning(),
                     "FFmpeg not found — set FFmpeg path in Drives & Settings to enable video frames.",
                 );
             } else if rec.id > 0 && ui.button("Grab Preview Frame Now").clicked() {
@@ -190,14 +190,14 @@ impl HanapApp {
                 ui.label(
                     RichText::new("Scan this drive in Drives & Settings to cache video previews.")
                         .small()
-                        .color(Color32::GRAY),
+                        .color(theme::text_muted()),
                 );
             }
         } else if !rec.is_dir && is_text_previewable(&rec.ext) {
             ui.label(
                 RichText::new(format!("{}  {}", category_icon(&rec.category), friendly_type_label(&rec)))
                     .size(15.0)
-                    .color(Color32::LIGHT_GRAY),
+                    .color(theme::text_secondary()),
             );
             let cached = match &self.text_preview_cache {
                 Some((p, text, trunc)) if p.eq_ignore_ascii_case(&rec.path) => {
@@ -214,8 +214,8 @@ impl HanapApp {
             if let Some((text, truncated)) = cached {
                 ui.add_space(4.0);
                 egui::Frame::none()
-                    .fill(theme::BG_SURFACE)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                    .fill(theme::bg_surface())
+                    .stroke(egui::Stroke::new(1.0_f32, theme::border_subtle()))
                     .inner_margin(egui::Margin::same(6.0))
                     .rounding(0.0)
                     .show(ui, |ui| {
@@ -228,7 +228,7 @@ impl HanapApp {
                                         RichText::new(&text)
                                             .monospace()
                                             .size(11.5)
-                                            .color(theme::TEXT_PRIMARY),
+                                            .color(theme::text_primary()),
                                     )
                                     .wrap(),
                                 );
@@ -239,7 +239,7 @@ impl HanapApp {
                     ui.label(
                         RichText::new("(preview truncated at 32 KB)")
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                 }
             }
@@ -247,7 +247,7 @@ impl HanapApp {
             ui.label(
                 RichText::new(format!("{}  {}", category_icon(&rec.category), friendly_type_label(&rec)))
                     .size(16.0)
-                    .color(Color32::LIGHT_GRAY),
+                    .color(theme::text_secondary()),
             );
         }
 
@@ -303,10 +303,13 @@ impl HanapApp {
             ui_folder_size_notes(ui, &self.folder_sizes, folder);
         }
 
+        let mut opener_actions: Vec<ItemAction> = Vec::new();
+        self.ui_openers_list(ui, &rec, &mut opener_actions);
+
         ui.add_space(6.0);
         ui.label(RichText::new("Folder:").strong());
         crate::ui_icons::copy_menu(
-            &ui.label(RichText::new(&rec.parent_dir).small().color(Color32::LIGHT_GRAY)),
+            &ui.label(RichText::new(&rec.parent_dir).small().color(theme::text_secondary())),
             &[("folder path", &rec.parent_dir), ("full path", &rec.path)],
         );
 
@@ -346,6 +349,7 @@ impl HanapApp {
             }
         });
 
+        actions.extend(opener_actions);
         if !actions.is_empty() {
             self.handle_item_actions(ctx, actions);
         }
@@ -365,7 +369,7 @@ pub(super) fn counts_text(t: Totals) -> String {
 }
 
 pub(super) fn size_note(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).small().color(theme::TEXT_MUTED));
+    ui.label(RichText::new(text).small().color(theme::text_muted()));
 }
 
 /// Size, Contains and Checked rows inside the Preview's details grid.

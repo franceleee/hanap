@@ -69,11 +69,15 @@ mod item_menu;
 mod folder_views;
 mod folder_covers;
 mod shared_settings;
+mod appearance_settings;
+mod opens_with;
 mod overlays;
 #[cfg(test)]
 mod bench;
 #[cfg(test)]
 mod hit_probe;
+#[cfg(test)]
+mod appearance_probe;
 mod loader;
 mod perf;
 use live_search::*;
@@ -479,7 +483,16 @@ pub struct HanapApp {
     /// When the config file was last checked for other windows' changes.
     last_config_check: Instant,
     /// Font size and hidden-files setting last applied (to notice changes from other windows).
-    shared_seen: (f32, bool),
+    shared_seen: (f32, bool, theme::Appearance),
+    /// [Claude] 1.0.20: when Windows' colours were last read (Follow Windows).
+    last_windows_colors_check: Instant,
+    /// Appearance changed by a drag that is not saved yet (saved when the pointer is let go).
+    appearance_unsaved: bool,
+    /// Filter typed in the font drop-down.
+    font_filter: String,
+    /// [Claude] 1.0.20: programs that open each file type (opens_with.rs).
+    open_with: crate::open_with::OpenWithWorker,
+    openers: HashMap<String, Vec<opens_with::Opener>>,
 }
 
 impl HanapApp {
@@ -553,12 +566,11 @@ impl HanapApp {
         select_file: Option<String>,
         reopen: Option<(Vec<String>, usize)>,
     ) -> Self {
-        theme::configure_fonts(egui_ctx);
-
         let tree_expanded: HashSet<String> = config.tree_expanded.iter().cloned().collect();
-        theme::apply_theme(egui_ctx, config.ui_font_size);
+        theme::apply_appearance(egui_ctx, &config.appearance, config.ui_font_size);
         let _ = config.ensure_data_dirs();
 
+        let thumb_loader = ThumbLoader::new(Some(config.thumbs_dir()));
         let (bg_tx, bg_rx) = crossbeam_channel::unbounded();
 
         let db = match Database::open(&config.db_path()) {
@@ -633,11 +645,16 @@ impl HanapApp {
             saved_tabs_key: (Vec::new(), 0),
             window_memory: None,
             last_config_check: Instant::now(),
-            shared_seen: (0.0, false),
+            shared_seen: (0.0, false, theme::Appearance::default()),
+            last_windows_colors_check: Instant::now(),
+            appearance_unsaved: false,
+            font_filter: String::new(),
+            open_with: crate::open_with::OpenWithWorker::new(),
+            openers: HashMap::new(),
             focus_search_once: false,
             focus_address_once: false,
             last_grid_cols: 4,
-            thumb_loader: ThumbLoader::new(),
+            thumb_loader,
             covers: folder_covers::Covers::new(egui_ctx.clone()),
             pending_thumbs: HashSet::new(),
             textures: HashMap::new(),
@@ -734,7 +751,7 @@ impl HanapApp {
             app.search_tabs.iter().map(|t| Self::tab_key(&t.location)).collect(),
             app.active_search_tab,
         );
-        app.shared_seen = (app.config.ui_font_size, app.config.show_hidden_files);
+        app.shared_seen = (app.config.ui_font_size, app.config.show_hidden_files, app.config.appearance.clone());
         app.video_batch_speed
             .store(app.config.preview_scan_speed.as_u8(), AtomicOrdering::Relaxed);
         app.refresh_stats();
@@ -1054,6 +1071,7 @@ impl HanapApp {
                 self.tree_children_cache.clear();
                 self.folder_sizes.invalidate();
                 self.invalidate_covers();
+                self.refresh_openers();
                 self.refresh_active_tab();
                 self.status_line = "Refreshed.".to_string();
             }
@@ -1116,9 +1134,9 @@ impl HanapApp {
         egui::TopBottomPanel::top("top_nav")
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG_PANEL)
+                    .fill(theme::bg_panel())
                     .inner_margin(egui::Margin::symmetric(10.0, 4.0))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE)),
+                    .stroke(egui::Stroke::new(1.0_f32, theme::border_hairline())),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -1199,9 +1217,9 @@ impl HanapApp {
         egui::TopBottomPanel::bottom("bottom_status")
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG_PANEL)
+                    .fill(theme::bg_panel())
                     .inner_margin(egui::Margin::symmetric(12.0, 5.0))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
+                    .stroke(egui::Stroke::new(1.0_f32, theme::border_subtle())),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -1234,7 +1252,7 @@ impl HanapApp {
                         } else {
                             format!("{} items", item_count)
                         };
-                        ui.label(RichText::new(summary).small().color(theme::TEXT_SECONDARY))
+                        ui.label(RichText::new(summary).small().color(theme::text_secondary()))
                             .on_hover_text(format!(
                                 "Indexed total: {} files | {} videos",
                                 self.total_files, self.total_videos
@@ -1245,7 +1263,7 @@ impl HanapApp {
                     let status_resp = ui.label(
                         RichText::new(&self.status_line)
                             .small()
-                            .color(theme::TEXT_SECONDARY),
+                            .color(theme::text_secondary()),
                     );
                     crate::ui_icons::copy_menu(&status_resp, &[("message", &self.status_line)]);
 
@@ -1361,18 +1379,18 @@ impl HanapApp {
                             pos + Vec2::new(14.0, 14.0),
                             Vec2::new(280.0, 28.0),
                         );
-                        painter.rect_filled(rect, 0.0, theme::BG_SELECTED);
+                        painter.rect_filled(rect, 0.0, theme::bg_selected());
                         painter.rect_stroke(
                             rect,
                             0.0,
-                            egui::Stroke::new(1.0_f32, theme::ACCENT),
+                            egui::Stroke::new(1.0_f32, theme::accent()),
                         );
                         painter.text(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
                             text,
                             egui::FontId::proportional(13.0),
-                            Color32::WHITE,
+                            theme::text_strong(),
                         );
                     }
                 }
@@ -1419,18 +1437,18 @@ impl HanapApp {
                         pos + Vec2::new(14.0, 14.0),
                         Vec2::new((label.len() as f32 * 7.5 + 24.0).max(140.0), 26.0),
                     );
-                    painter.rect_filled(rect, 0.0, theme::BG_SELECTED);
+                    painter.rect_filled(rect, 0.0, theme::bg_selected());
                     painter.rect_stroke(
                         rect,
                         0.0,
-                        egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE),
+                        egui::Stroke::new(1.0_f32, theme::border_active()),
                     );
                     painter.text(
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
                         label,
                         egui::FontId::proportional(12.5),
-                        Color32::WHITE,
+                        theme::text_strong(),
                     );
                 }
             } else {
@@ -1503,7 +1521,7 @@ impl HanapApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG_BASE)
+                    .fill(theme::bg_base())
                     .inner_margin(egui::Margin::symmetric(10.0, 6.0)),
             )
             .show(ctx, |ui| {
@@ -1533,7 +1551,7 @@ impl HanapApp {
             if is_offline {
                 ui.horizontal(|ui| {
                     ui.colored_label(
-                        theme::WARNING,
+                        theme::warning(),
                         "📦 Archive drive offline — browsing cached SQLite index",
                     );
                 });
@@ -1545,7 +1563,7 @@ impl HanapApp {
                     ui.spinner();
                     ui.label(
                         RichText::new("Searching folder on disk...")
-                            .color(theme::ACCENT_SOFT),
+                            .color(theme::accent_soft()),
                     );
                 });
                 return;
@@ -1569,7 +1587,7 @@ impl HanapApp {
                         if waited >= Duration::from_millis(250) {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label(RichText::new("Loading...").color(theme::TEXT_MUTED));
+                                ui.label(RichText::new("Loading...").color(theme::text_muted()));
                             });
                         } else {
                             ui.ctx().request_repaint_after(Duration::from_millis(260) - waited);
@@ -1585,7 +1603,7 @@ impl HanapApp {
                     } else if is_searching {
                         ui.label("No matching files found.");
                     } else {
-                        ui.label(RichText::new("This folder is empty.").color(theme::TEXT_MUTED));
+                        ui.label(RichText::new("This folder is empty.").color(theme::text_muted()));
                     }
                 });
                 return;

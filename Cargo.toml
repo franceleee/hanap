@@ -1,6 +1,6 @@
 [package]
 name = "hanap"
-version = "1.0.19"
+version = "1.0.20"
 edition = "2021"
 description = "Fast Windows file & video search with SQLite, single-frame previews, duplicate finder, and SQL learning playground"
 
@@ -19,6 +19,8 @@ crossbeam-channel = "0.5"
 open = "5"
 trash = "5"
 arboard = "3"
+# Checks a chosen font can be read before egui gets it (theme.rs); egui uses the same crate.
+ab_glyph = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [

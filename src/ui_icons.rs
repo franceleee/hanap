@@ -112,7 +112,7 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, col: Color32) {
             let a = egui::Rect::from_min_size(c + Vec2::new(-8.0, -8.0), Vec2::new(10.0, 12.0));
             let b = egui::Rect::from_min_size(c + Vec2::new(-3.0, -4.0), Vec2::new(10.0, 12.0));
             ui.painter().rect_stroke(a, 0.0, s);
-            ui.painter().rect_filled(b, 0.0, theme::BG_PANEL);
+            ui.painter().rect_filled(b, 0.0, theme::bg_panel());
             ui.painter().rect_stroke(b, 0.0, s);
         }
         Icon::Paste => {
@@ -314,7 +314,7 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, col: Color32) {
             let a = egui::Rect::from_min_size(c + Vec2::new(-6.0, -6.0), Vec2::new(8.5, 9.5));
             let b = egui::Rect::from_min_size(c + Vec2::new(-2.0, -2.5), Vec2::new(8.5, 9.5));
             ui.painter().rect_stroke(a, 0.0, s);
-            ui.painter().rect_filled(b, 0.0, theme::BG_PANEL);
+            ui.painter().rect_filled(b, 0.0, theme::bg_panel());
             ui.painter().rect_stroke(b, 0.0, s);
         }
         Icon::Sql => {
@@ -347,16 +347,16 @@ pub fn mini_button(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool) -> Respons
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     if ui.is_rect_visible(rect) {
         if enabled && resp.hovered() {
-            ui.painter().rect_filled(rect, 0.0, theme::BG_ELEVATED);
+            ui.painter().rect_filled(rect, 0.0, theme::bg_elevated());
             ui.painter()
-                .rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::BORDER_ACTIVE));
+                .rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::border_active()));
         }
         let col = if !enabled {
-            theme::TEXT_MUTED.gamma_multiply(0.35)
+            theme::text_muted().gamma_multiply(0.35)
         } else if resp.hovered() {
-            Color32::WHITE
+            theme::text_strong()
         } else {
-            theme::TEXT_SECONDARY
+            theme::text_secondary()
         };
         paint(ui, icon, rect.center(), col);
     }
@@ -366,14 +366,14 @@ pub fn mini_button(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool) -> Respons
 /// Inline painted icon + text row for nav items and tabs (sharp, no raw emoji).
 pub fn icon_row(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
     let text_col = if selected {
-        Color32::WHITE
+        theme::text_strong()
     } else {
-        theme::TEXT_PRIMARY
+        theme::text_primary()
     };
     let icon_col = if selected {
-        theme::ACCENT_SOFT
+        theme::accent_soft()
     } else {
-        theme::TEXT_SECONDARY
+        theme::text_secondary()
     };
     let galley = ui.painter().layout_no_wrap(
         label.to_string(),
@@ -385,11 +385,11 @@ pub fn icon_row(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Respons
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     if ui.is_rect_visible(rect) {
         if selected {
-            ui.painter().rect_filled(rect, 0.0, theme::BG_SELECTED);
+            ui.painter().rect_filled(rect, 0.0, theme::bg_selected());
             ui.painter()
-                .rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::BORDER_ACTIVE));
+                .rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::border_active()));
         } else if resp.hovered() {
-            ui.painter().rect_filled(rect, 0.0, theme::BG_HOVER);
+            ui.painter().rect_filled(rect, 0.0, theme::bg_hover());
         }
         let icon_center = pos2(rect.left() + 11.0, rect.center().y);
         paint(ui, icon, icon_center, icon_col);
@@ -402,28 +402,28 @@ pub fn icon_row(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Respons
 /// Full-width selectable row with painted icon for the sidebar.
 pub fn sidebar_row(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
     let text_col = if selected {
-        Color32::WHITE
+        theme::text_strong()
     } else {
-        theme::TEXT_PRIMARY
+        theme::text_primary()
     };
     let icon_col = if selected {
-        theme::ACCENT_SOFT
+        theme::accent_soft()
     } else {
-        theme::TEXT_SECONDARY
+        theme::text_secondary()
     };
     let avail_w = ui.available_width().max(80.0);
     let h = (ui.text_style_height(&egui::TextStyle::Body) + 5.0).max(24.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(avail_w, h), Sense::click());
     if ui.is_rect_visible(rect) {
         if selected {
-            ui.painter().rect_filled(rect, 0.0, theme::BG_SELECTED);
+            ui.painter().rect_filled(rect, 0.0, theme::bg_selected());
             let bar = egui::Rect::from_min_size(
                 pos2(rect.left(), rect.top() + 2.0),
                 Vec2::new(2.5, (rect.height() - 4.0).max(4.0)),
             );
-            ui.painter().rect_filled(bar, 0.0, theme::ACCENT);
+            ui.painter().rect_filled(bar, 0.0, theme::accent());
         } else if resp.hovered() {
-            ui.painter().rect_filled(rect, 0.0, theme::BG_HOVER);
+            ui.painter().rect_filled(rect, 0.0, theme::bg_hover());
         }
         let icon_center = pos2(rect.left() + 13.0, rect.center().y);
         paint(ui, icon, icon_center, icon_col);
@@ -457,20 +457,20 @@ pub fn toggle_button(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool, on: bool
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     if ui.is_rect_visible(rect) {
         if on && enabled {
-            ui.painter().rect_filled(rect, 0.0, theme::BG_SELECTED);
+            ui.painter().rect_filled(rect, 0.0, theme::bg_selected());
             ui.painter()
-                .rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::ACCENT));
+                .rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::accent()));
         } else if enabled && resp.hovered() {
-            ui.painter().rect_filled(rect, 0.0, theme::BG_ELEVATED);
+            ui.painter().rect_filled(rect, 0.0, theme::bg_elevated());
             ui.painter()
-                .rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::BORDER_ACTIVE));
+                .rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::border_active()));
         }
         let col = if !enabled {
-            theme::TEXT_MUTED.gamma_multiply(0.45)
+            theme::text_muted().gamma_multiply(0.45)
         } else if resp.hovered() {
-            Color32::WHITE
+            theme::text_strong()
         } else {
-            theme::TEXT_PRIMARY
+            theme::text_primary()
         };
         paint(ui, icon, rect.center(), col);
     }
@@ -494,7 +494,7 @@ pub fn crumb_arrow(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
         ui.spacing_mut().button_padding = Vec2::new(1.0, 0.0);
         ui.spacing_mut().interact_size.y = 18.0;
         ui.menu_button(
-            egui::RichText::new("\u{203A}").size(12.0).color(theme::TEXT_MUTED),
+            egui::RichText::new("\u{203A}").size(12.0).color(theme::text_muted()),
             add,
         );
     });

@@ -14,7 +14,9 @@ mod folder_view;
 mod foldersize;
 mod guide;
 mod guide_text;
+mod model3d;
 mod models;
+mod open_with;
 mod scanner;
 mod shared_file;
 #[cfg(windows)]

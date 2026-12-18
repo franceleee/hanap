@@ -67,7 +67,7 @@ impl HanapApp {
                                         let is_sel = self.selected_drive_root.as_deref()
                                             == Some(kf.path.as_str());
                                         let (fill, stroke) = if is_sel {
-                                            (theme::BG_SELECTED, egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE))
+                                            (theme::bg_selected(), egui::Stroke::new(1.0_f32, theme::border_active()))
                                         } else {
                                             (Color32::TRANSPARENT, egui::Stroke::NONE)
                                         };
@@ -85,7 +85,7 @@ impl HanapApp {
                                                         ui.label(
                                                             RichText::new(truncate_str(&kf.path, 24))
                                                                 .small()
-                                                                .color(Color32::GRAY),
+                                                                .color(theme::text_muted()),
                                                         );
                                                     });
                                                 });
@@ -102,7 +102,7 @@ impl HanapApp {
                                                 ui.painter().rect_filled(
                                                     frame_resp.rect,
                                                     0.0,
-                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                                    theme::bg_hover(),
                                                 );
                                             }
                                         }
@@ -152,7 +152,7 @@ impl HanapApp {
                                                 ui.label(
                                                     RichText::new("Windows Recycle Bin")
                                                         .small()
-                                                        .color(Color32::GRAY),
+                                                        .color(theme::text_muted()),
                                                 );
                                             });
                                         });
@@ -168,7 +168,7 @@ impl HanapApp {
                                     ui.painter().rect_filled(
                                         rb_resp.rect,
                                         0.0,
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                        theme::bg_hover(),
                                     );
                                 }
                                 if self.open_click(&rb_click) {
@@ -212,7 +212,7 @@ impl HanapApp {
                                     let is_sel = self.selected_drive_root.as_deref()
                                         == Some(drv.root_path.as_str());
                                     let fill = if is_sel {
-                                        theme::BG_SELECTED
+                                        theme::bg_selected()
                                     } else {
                                         Color32::TRANSPARENT
                                     };
@@ -238,7 +238,7 @@ impl HanapApp {
                                         .fill(fill)
                                         .rounding(0.0)
                                         .stroke(if is_sel {
-                                            egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE)
+                                            egui::Stroke::new(1.0_f32, theme::border_active())
                                         } else {
                                             egui::Stroke::NONE
                                         })
@@ -258,7 +258,7 @@ impl HanapApp {
                                                     };
                                                     let (ir, _) = ui.allocate_exact_size(Vec2::splat(52.0), egui::Sense::hover());
                                                     if !crate::art::paint_art(ui, art, ir, Color32::WHITE) {
-                                                        ui.painter().text(ir.center(), egui::Align2::CENTER_CENTER, drv.kind.icon(), egui::FontId::proportional(26.0), theme::TEXT_PRIMARY);
+                                                        ui.painter().text(ir.center(), egui::Align2::CENTER_CENTER, drv.kind.icon(), egui::FontId::proportional(26.0), theme::text_primary());
                                                     }
                                                 }
                                                 ui.vertical(|ui| {
@@ -270,7 +270,7 @@ impl HanapApp {
                                                             ui.label(
                                                                 RichText::new("Archive")
                                                                     .small()
-                                                                    .color(Color32::from_rgb(255, 195, 100)),
+                                                                    .color(theme::warning()),
                                                             );
                                                         }
                                                     });
@@ -280,9 +280,9 @@ impl HanapApp {
                                                             / drv.total_bytes as f32)
                                                             .clamp(0.0, 1.0);
                                                         let bar_color = if frac >= 0.90 {
-                                                            Color32::from_rgb(224, 82, 82)
+                                                            theme::danger()
                                                         } else {
-                                                            Color32::from_rgb(64, 190, 96)
+                                                            theme::success()
                                                         };
                                                         let anim_cfg = self.config.anim.clone();
                                                         let frac = crate::anim::value(
@@ -300,7 +300,7 @@ impl HanapApp {
                                                         ui.painter().rect_filled(
                                                             bar_rect,
                                                             0.0,
-                                                            Color32::from_rgb(48, 52, 62),
+                                                            theme::border_subtle(),
                                                         );
                                                         let filled_w = (bar_rect.width() * frac).max(2.0);
                                                         let filled_rect = egui::Rect::from_min_size(
@@ -316,13 +316,13 @@ impl HanapApp {
                                                                 format_bytes(drv.total_bytes as i64)
                                                             ))
                                                             .small()
-                                                            .color(Color32::LIGHT_GRAY),
+                                                            .color(theme::text_secondary()),
                                                         );
                                                     } else {
                                                         ui.label(
                                                             RichText::new("Drive not ready")
                                                                 .small()
-                                                                .color(Color32::GRAY),
+                                                                .color(theme::text_muted()),
                                                         );
                                                     }
 
@@ -334,7 +334,7 @@ impl HanapApp {
                                                                     cnt
                                                                 ))
                                                                 .small()
-                                                                .color(Color32::from_rgb(130, 215, 255)),
+                                                                .color(theme::accent_soft()),
                                                             );
                                                         }
                                                     }
@@ -354,7 +354,7 @@ impl HanapApp {
                                             ui.painter().rect_filled(
                                                 frame_resp.rect,
                                                 0.0,
-                                                Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                                theme::bg_hover(),
                                             );
                                         }
                                     }
@@ -404,13 +404,13 @@ impl HanapApp {
                                         == Some(norm.as_str());
                                     let frame_resp = egui::Frame::none()
                                         .fill(if is_sel {
-                                            theme::BG_SELECTED
+                                            theme::bg_selected()
                                         } else {
                                             Color32::TRANSPARENT
                                         })
                                         .rounding(0.0)
                                         .stroke(if is_sel {
-                                            egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE)
+                                            egui::Stroke::new(1.0_f32, theme::border_active())
                                         } else {
                                             egui::Stroke::NONE
                                         })
@@ -424,7 +424,7 @@ impl HanapApp {
                                             ui.label(
                                                 RichText::new("Offline — browse cached SQLite index")
                                                     .small()
-                                                    .color(Color32::from_rgb(255, 195, 100)),
+                                                    .color(theme::warning()),
                                             );
                                         })
                                         .response;

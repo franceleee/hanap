@@ -28,6 +28,7 @@ impl HanapApp {
         }
 
         self.drain_covers(ctx);
+        self.drain_openers(ctx);
 
         while let Ok(ev) = self.bg_rx.try_recv() {
             match ev {
@@ -283,6 +284,7 @@ impl HanapApp {
         }
 
         if !self.pending_thumbs.is_empty()
+            || self.open_with.waiting()
             || self.covers_busy()
             || self.active_transfer.is_some()
             || self.search_tabs.iter().any(|t| t.is_live_searching)

@@ -176,6 +176,9 @@ pub struct AppConfig {
     /// Base UI font size in logical pixels.
     #[serde(default = "default_ui_font_size")]
     pub ui_font_size: f32,
+    /// [Claude] 1.0.20: colours, fonts, folder glow and the opens-with badge.
+    #[serde(default)]
+    pub appearance: crate::theme::Appearance,
     /// Minimum file size in KB for duplicate scanning (default 100 KB).
     pub duplicate_min_kb: u64,
     /// Folders (and everything inside) the duplicate finder leaves alone.
@@ -273,6 +276,7 @@ impl Default for AppConfig {
             flourish_mode: FlourishMode::Auto,
             anim: crate::anim::AnimSettings::default(),
             ui_font_size: default_ui_font_size(),
+            appearance: crate::theme::Appearance::default(),
             duplicate_min_kb: 100,
             duplicate_excluded_folders: Vec::new(),
             preview_scan_speed: PreviewScanSpeed::Gentle,
@@ -584,7 +588,9 @@ fn merge_values(mut disk: Value, base: &Value, mine: &Value) -> Value {
         match k.as_str() {
             // Each window remembers its own tabs (window_memory.rs); these are no longer written.
             "last_tabs" | "last_active_tab" => {}
-            "section_open" | "folder_cover_choices" => {
+            // [Claude] 1.0.20: appearance merged setting by setting, so two windows changing
+            // different look settings both keep theirs.
+            "section_open" | "folder_cover_choices" | "appearance" => {
                 merge_map(d.entry(k.clone()).or_insert_with(|| Value::Object(Map::new())), bv, mv)
             }
             "tree_expanded" | "pinned_folders" | "duplicate_excluded_folders" | "ignored_folder_names" => {

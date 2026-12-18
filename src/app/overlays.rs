@@ -107,8 +107,8 @@ impl HanapApp {
             .fixed_size(Vec2::new(max_w, max_h))
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG_PANEL)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE))
+                    .fill(theme::bg_panel())
+                    .stroke(egui::Stroke::new(1.0_f32, theme::border_active()))
                     .rounding(0.0)
                     .inner_margin(egui::Margin::same(12.0)),
             )
@@ -116,7 +116,7 @@ impl HanapApp {
                 // Header row
                 ui.horizontal(|ui| {
                     ui.label(
-                        theme::semibold(truncate_str(&rec.name, 64), 16.0).color(Color32::WHITE),
+                        theme::semibold(truncate_str(&rec.name, 64), 16.0).color(theme::text_strong()),
                     );
                     ui.add_space(6.0);
                     let meta = if rec.is_dir {
@@ -133,7 +133,7 @@ impl HanapApp {
                     } else {
                         format!("{}  ·  {}", friendly_type_label(&rec), format_bytes(rec.size_bytes))
                     };
-                    ui.label(RichText::new(meta).small().color(theme::TEXT_SECONDARY));
+                    ui.label(RichText::new(meta).small().color(theme::text_secondary()));
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui_icons::button(ui, Icon::Close, "Close Quick Look (Space / Esc)", true).clicked() {
@@ -153,7 +153,7 @@ impl HanapApp {
                 let body_avail = ui.available_size();
                 let preview_path = if rec.category == "video" {
                     rec.thumb_path.clone()
-                } else if rec.category == "image" {
+                } else if rec.category == "image" || crate::thumbs::is_model(&rec.ext) {
                     Some(rec.path.clone())
                 } else {
                     None
@@ -173,7 +173,7 @@ impl HanapApp {
                             ui.label("Loading preview...");
                         } else {
                             ui.add_space(40.0);
-                            ui.label(RichText::new("Could not load preview image.").color(theme::TEXT_MUTED));
+                            ui.label(RichText::new("Could not load preview image.").color(theme::text_muted()));
                         }
                     });
                 } else if !rec.is_dir && is_text_previewable(&rec.ext) {
@@ -191,8 +191,8 @@ impl HanapApp {
                     };
                     if let Some((text, truncated)) = cached {
                         egui::Frame::none()
-                            .fill(theme::BG_BASE)
-                            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                            .fill(theme::bg_base())
+                            .stroke(egui::Stroke::new(1.0_f32, theme::border_subtle()))
                             .inner_margin(egui::Margin::same(10.0))
                             .rounding(0.0)
                             .show(ui, |ui| {
@@ -205,7 +205,7 @@ impl HanapApp {
                                                 RichText::new(&text)
                                                     .monospace()
                                                     .size(12.5)
-                                                    .color(theme::TEXT_PRIMARY),
+                                                    .color(theme::text_primary()),
                                             )
                                             .wrap(),
                                         );
@@ -216,7 +216,7 @@ impl HanapApp {
                             ui.label(
                                 RichText::new("(preview truncated at 64 KB)")
                                     .small()
-                                    .color(theme::TEXT_MUTED),
+                                    .color(theme::text_muted()),
                             );
                         }
                     }
@@ -225,13 +225,13 @@ impl HanapApp {
                         ui.add_space(48.0);
                         ui.label(
                             theme::semibold(friendly_type_label(&rec), 18.0)
-                                .color(theme::ACCENT_SOFT),
+                                .color(theme::accent_soft()),
                         );
                         ui.add_space(8.0);
                         let path_lbl = ui.label(
                             RichText::new(&rec.path)
                                 .small()
-                                .color(theme::TEXT_SECONDARY),
+                                .color(theme::text_secondary()),
                         );
                         ui_icons::copy_menu(&path_lbl, &[("full path", &rec.path)]);
                         if !rec.is_dir {
@@ -323,8 +323,8 @@ impl HanapApp {
             .max_width(pal_w)
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG_PANEL)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE))
+                    .fill(theme::bg_panel())
+                    .stroke(egui::Stroke::new(1.0_f32, theme::border_active()))
                     .rounding(0.0)
                     .inner_margin(egui::Margin::same(10.0)),
             )
@@ -359,7 +359,7 @@ impl HanapApp {
                             ui.label(
                                 RichText::new("No matching commands.")
                                     .small()
-                                    .color(theme::TEXT_MUTED),
+                                    .color(theme::text_muted()),
                             );
                         } else {
                             for (i, entry) in filtered.iter().enumerate() {
@@ -371,45 +371,45 @@ impl HanapApp {
                                 );
                                 if ui.is_rect_visible(rect) {
                                     if selected {
-                                        ui.painter().rect_filled(rect, 0.0, theme::BG_SELECTED);
+                                        ui.painter().rect_filled(rect, 0.0, theme::bg_selected());
                                         ui.painter().rect_stroke(
                                             rect,
                                             0.0,
-                                            egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE),
+                                            egui::Stroke::new(1.0_f32, theme::border_active()),
                                         );
                                     } else if r.hovered() {
-                                        ui.painter().rect_filled(rect, 0.0, theme::BG_HOVER);
+                                        ui.painter().rect_filled(rect, 0.0, theme::bg_hover());
                                     }
                                     let grp_galley = ui.painter().layout_no_wrap(
                                         entry.group.to_string(),
                                         egui::TextStyle::Small.resolve(ui.style()),
-                                        theme::ACCENT_SOFT,
+                                        theme::accent_soft(),
                                     );
                                     let title_galley = ui.painter().layout_no_wrap(
                                         entry.title.clone(),
                                         egui::TextStyle::Body.resolve(ui.style()),
-                                        if selected { Color32::WHITE } else { theme::TEXT_PRIMARY },
+                                        if selected { theme::text_strong() } else { theme::text_primary() },
                                     );
                                     let sub_galley = ui.painter().layout_no_wrap(
                                         entry.subtitle.clone(),
                                         egui::TextStyle::Small.resolve(ui.style()),
-                                        theme::TEXT_MUTED,
+                                        theme::text_muted(),
                                     );
                                     ui.painter().galley(
                                         egui::pos2(rect.left() + 8.0, rect.center().y - grp_galley.size().y * 0.5),
                                         grp_galley,
-                                        theme::ACCENT_SOFT,
+                                        theme::accent_soft(),
                                     );
                                     ui.painter().galley(
                                         egui::pos2(rect.left() + 82.0, rect.center().y - title_galley.size().y * 0.5),
                                         title_galley,
-                                        theme::TEXT_PRIMARY,
+                                        theme::text_primary(),
                                     );
                                     let sub_x = (rect.right() - sub_galley.size().x - 8.0).max(rect.left() + 240.0);
                                     ui.painter().galley(
                                         egui::pos2(sub_x, rect.center().y - sub_galley.size().y * 0.5),
                                         sub_galley,
-                                        theme::TEXT_MUTED,
+                                        theme::text_muted(),
                                     );
                                 }
                                 if r.clicked() {

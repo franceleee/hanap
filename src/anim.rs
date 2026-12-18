@@ -116,7 +116,7 @@ pub fn paint_reveal(ui: &Ui, rect: Rect, t: f32, bg: Color32) {
     let a = ((1.0 - t) * 220.0) as u8;
     ui.painter().line_segment(
         [pos2(rect.left(), y), pos2(rect.right(), y)],
-        Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(138, 198, 255, a)),
+        Stroke::new(1.5_f32, theme::with_alpha(theme::accent_soft(), a)),
     );
 }
 
@@ -144,7 +144,7 @@ pub fn paint_ripple(ui: &Ui, id: Id, clip: Rect, cfg: &AnimSettings) {
     ui.painter().with_clip_rect(clip).rect_stroke(
         Rect::from_center_size(pos, Vec2::splat(r * 2.0)),
         0.0,
-        Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(92, 164, 255, a)),
+        Stroke::new(1.5_f32, theme::with_alpha(theme::accent(), a)),
     );
     ui.ctx().request_repaint();
 }
@@ -158,7 +158,7 @@ pub fn paint_sheen(ui: &Ui, rect: Rect, t: f32) {
     let x = rect.left() - w + (rect.width() + w * 2.0) * t;
     let skew = rect.height() * 0.35;
     let a = (60.0 * (1.0 - (2.0 * t - 1.0).abs())) as u8;
-    let col = Color32::from_rgba_unmultiplied(255, 255, 255, a);
+    let col = if theme::is_light() { theme::with_alpha(theme::accent(), a / 2) } else { Color32::from_rgba_unmultiplied(255, 255, 255, a) };
     ui.painter().with_clip_rect(rect).add(egui::Shape::convex_polygon(
         vec![
             pos2(x + skew, rect.top()),
@@ -181,8 +181,8 @@ pub fn paint_glow(ui: &Ui, rect: Rect, k: f32) {
         ui.painter().rect_stroke(
             rect.expand(i as f32 * 1.5),
             0.0,
-            Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(92, 164, 255, a)),
+            Stroke::new(1.5_f32, theme::with_alpha(theme::accent(), a)),
         );
     }
-    ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::ACCENT));
+    ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0_f32, theme::accent()));
 }

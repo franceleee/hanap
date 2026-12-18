@@ -71,7 +71,7 @@ impl HanapApp {
                                 egui::Button::new(
                                     RichText::new(format!("{} {}", arrow, section.label()))
                                         .strong()
-                                        .color(theme::ACCENT_SOFT),
+                                        .color(theme::accent_soft()),
                                 )
                                 .frame(false),
                             );
@@ -200,7 +200,7 @@ impl HanapApp {
                 ui.painter().rect_stroke(
                     resp.rect,
                     0.0,
-                    egui::Stroke::new(1.0_f32, theme::ACCENT),
+                    egui::Stroke::new(1.0_f32, theme::accent()),
                 );
             }
             if resp.clicked() {
@@ -233,7 +233,7 @@ impl HanapApp {
                 ui.painter().rect_stroke(
                     resp.rect,
                     0.0,
-                    egui::Stroke::new(1.0_f32, theme::ACCENT),
+                    egui::Stroke::new(1.0_f32, theme::accent()),
                 );
             }
             if resp.clicked() {
@@ -386,7 +386,7 @@ impl HanapApp {
             let arrow = if expanded { "▾" } else { "▸" };
             if ui
                 .add(
-                    egui::Button::new(RichText::new(arrow).small().color(theme::TEXT_MUTED))
+                    egui::Button::new(RichText::new(arrow).small().color(theme::text_muted()))
                         .frame(false),
                 )
                 .clicked()
@@ -399,7 +399,7 @@ impl HanapApp {
                 ui.painter().rect_stroke(
                     resp.rect,
                     0.0,
-                    egui::Stroke::new(1.0_f32, theme::ACCENT),
+                    egui::Stroke::new(1.0_f32, theme::accent()),
                 );
             }
             if resp.clicked() {
@@ -430,13 +430,13 @@ impl HanapApp {
                     egui::pos2(rect.left() + 24.0, rect.top()),
                     Vec2::new(bar_w, bar_h),
                 );
-                ui.painter().rect_filled(track, 0.0, theme::BG_SURFACE);
+                ui.painter().rect_filled(track, 0.0, theme::bg_surface());
                 let fill_col = if ratio >= 0.90 {
-                    theme::DANGER
+                    theme::danger()
                 } else if ratio >= 0.78 {
-                    theme::WARNING
+                    theme::warning()
                 } else {
-                    theme::ACCENT.gamma_multiply(0.75)
+                    theme::accent().gamma_multiply(0.75)
                 };
                 let fill = egui::Rect::from_min_size(
                     track.min,

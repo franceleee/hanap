@@ -12,7 +12,7 @@ impl HanapApp {
                 ui.label(
                     RichText::new("Click any example to load and run it:")
                         .small()
-                        .color(Color32::LIGHT_GRAY),
+                        .color(theme::text_secondary()),
                 );
                 ui.separator();
 
@@ -26,7 +26,7 @@ impl HanapApp {
                         self.sql_input = q.sql.to_string();
                         run_now = true;
                     }
-                    ui.label(RichText::new(q.description).small().color(Color32::GRAY));
+                    ui.label(RichText::new(q.description).small().color(theme::text_muted()));
                     ui.add_space(4.0);
                 }
 
@@ -51,7 +51,7 @@ impl HanapApp {
                 ui.label(
                     RichText::new("  (Read-Only Safe Mode — cannot modify or delete your index)")
                         .small()
-                        .color(theme::SUCCESS),
+                        .color(theme::success()),
                 );
             });
 
@@ -75,7 +75,7 @@ impl HanapApp {
                             res.elapsed_ms
                         ))
                         .small()
-                        .color(Color32::LIGHT_GRAY),
+                        .color(theme::text_secondary()),
                     );
                 }
             });
@@ -83,7 +83,7 @@ impl HanapApp {
             ui.separator();
 
             if let Some(ref err) = self.sql_error {
-                ui.colored_label(Color32::from_rgb(255, 120, 120), err);
+                ui.colored_label(theme::danger(), err);
                 return;
             }
 

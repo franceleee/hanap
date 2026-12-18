@@ -1,4 +1,4 @@
-# Hanap 1.0.19 Guide
+# Hanap 1.0.20 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -99,9 +99,11 @@ Shows the selected item: a picture, a video frame, or drive details, with action
 
 With one item selected you see its preview, size, dates and folder, plus symbol buttons for Open, Show in Windows Explorer, Rename, Properties, Open in new tab, Refresh preview frame (videos) and Move to Recycle Bin. With several items selected it shows a summary with Copy, Cut and Recycle Bin. On This PC, selecting a drive shows its space and an Open drive button.
 
+Opens with: for a file, the Preview lists every program Windows offers for that type, the default first with (default) after it. Click a program to open the file with it; the Open symbol under the list opens Windows' own Open with window to choose another. Program files and shortcuts (.exe, .lnk and the like) have no list. F5 asks Windows again, for programs installed or removed since.
+
 Folder sizes: a selected folder shows its size and how many files and folders are inside, and a multi-selection total includes folder contents. On normal drives Hanap counts from the disk once the folder has stayed selected for half a second; hidden files count, links and junctions are not followed, and the result is kept until you press F5, change files in Hanap or finish a drive scan. On Archive drives selecting a folder never reads the drive for its size: it comes from the saved list, with the date it was last checked, and ignored folders are left out. The Refresh symbol checks the folder dates and re-reads only folders that changed; a file that grew or shrank without being added, removed or renamed can be missed, so use Scan Now in Drives & Settings for a full recheck. Selecting something else stops a count or check.
 
-*Also searched as: preview pane, details, thumbnail, alt+p, folder size, size of folder, archive size*
+*Also searched as: preview pane, details, thumbnail, alt+p, folder size, size of folder, archive size, open with, which program, default program, default app*
 
 ### Quick Access
 
@@ -133,9 +135,21 @@ Details shows columns you can sort, resize and choose (Columns button). Icon vie
 
 Ctrl + mouse wheel or the Zoom slider makes icons bigger or smaller. The icon itself grows; the gap around it stays small.
 
-Folders use the brushed metal art (Music, Pictures, Documents, Videos, Downloads and Desktop have their own). Files show a steel page with a coloured band for their kind and the extension written on it. Pictures and videos show their real thumbnail when one is available. A folder with pictures or videos in it shows one of them on its front (see Folder pictures).
+Folders use the brushed metal art (Music, Pictures, Documents, Videos, Downloads and Desktop have their own). Files show a steel page with a coloured band for their kind and the extension written on it. Pictures and videos show their real thumbnail when one is available, and 3D models show a picture of the model (see 3D models). In the corner of a file's icon or thumbnail sits a small picture of the program that opens it (turn it off in Drives & Settings, Appearance). Folders have a blue glow around them; Appearance can turn it off for plain steel folders. A folder with pictures or videos in it shows one of them on its front (see Folder pictures).
 
 *Also searched as: bigger icons, zoom, icon size, make icons larger*
+
+### 3D models
+
+3D model files show a picture of the model as their thumbnail in every view with pictures, in the Preview and in Quick Look.
+
+Hanap draws .glb, .gltf, .stl and .obj models itself: seen from the front-right and a little above, lit from two sides, in the model's own colours and textures, on a see-through background. A .gltf or .obj that keeps its textures or materials in separate files next to it uses them. STL files (from 3D printing and CAD) are turned so their up is up.
+
+Other 3D types (.3mf, .fbx, .ply, .dae, .3ds, .blend, .usdz, .step and more) show a picture when a program you installed gives Windows thumbnails for them, the same picture Explorer shows. A model Hanap cannot read keeps the steel page icon, and so does a model file over 512 MB. In a model with more than 4 million triangles, the first 4 million are drawn.
+
+Drawn pictures are kept in the thumbnail cache in the data folder, so a model is drawn once; changing the file draws it again.
+
+*Also searched as: 3d, glb, gltf, stl, obj, fbx, 3mf, model preview, 3d thumbnail, mesh*
 
 ### Folder pictures
 
@@ -256,6 +270,22 @@ Add or remove drives and folders to index, set the data folder and FFmpeg folder
 The data folder holds the database and thumbnail cache; keep it off C:. Archive drives are searchable without constant rescans.
 
 *Also searched as: settings, options, preferences, add drive*
+
+## Look
+
+### Colours and fonts
+
+Drives & Settings, Appearance: pick a colour scheme or follow Windows, change any colour, and choose the font and size for the interface, the file list and SQL. Changes show at once in every Hanap window.
+
+Colours: Follow Windows uses Windows' light or dark app mode and your accent colour, and follows a change made in Windows Settings within a few seconds. The presets are Slate (Hanap's original), Midnight, Graphite, Light, Paper and High contrast. Open Edit colours to change any of the 18 colours by clicking it or typing its #rrggbb code; that switches to Custom, starting from the colours on screen. Custom is kept when you pick a preset, so you can switch back to it.
+
+Fonts: three settings, each any font installed in Windows. Interface is menus, buttons, panels, tabs and dialogs. File list is file and folder names and the columns beside them in every view (Same as interface, or its own size). SQL and code is the SQL Playground. Type in a font list to filter it. Headings use the font's bold face when it has one. A font that is uninstalled later falls back to the default and says so. Characters a font does not have (symbols, other alphabets) come from Segoe UI.
+
+Sizes go from 8 to 32: smaller is hard to read, and larger no longer fits the bars and rows. Click a size to type one, or drag it. Rows, tiles and icon cards grow with the file list size so names never sit on each other.
+
+Also here: Blue glow around folders (off gives plain steel folders) and Show the program that opens each file (the small program picture on icons).
+
+*Also searched as: theme, dark mode, light mode, colors, colour, color scheme, accent, font, font size, text size, bigger text, smaller text, windows colors, high contrast, glow, folder glow*
 
 ## Animations
 

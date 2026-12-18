@@ -144,14 +144,14 @@ impl HanapApp {
                     "Hanap never deletes files automatically. Review the preview and move extras to the Recycle Bin.",
                 )
                 .small()
-                .color(Color32::LIGHT_GRAY),
+                .color(theme::text_secondary()),
             );
             ui.separator();
 
             if let Some(first) = group.files.first() {
                 let preview_path = if first.category == "video" {
                     first.thumb_path.clone()
-                } else if first.category == "image" {
+                } else if first.category == "image" || crate::thumbs::is_model(&first.ext) {
                     Some(first.path.clone())
                 } else {
                     None
@@ -176,7 +176,7 @@ impl HanapApp {
                     .show(ui, |ui| {
                         for file in &group.files {
                             egui::Frame::none()
-                                .fill(Color32::from_rgb(30, 33, 40))
+                                .fill(theme::bg_surface())
                                 .rounding(0.0)
                                 .inner_margin(8.0)
                                 .show(ui, |ui| {
@@ -184,7 +184,7 @@ impl HanapApp {
                                         ui.label(
                                             RichText::new(&file.drive)
                                                 .strong()
-                                                .color(Color32::from_rgb(130, 215, 255)),
+                                                .color(theme::accent_soft()),
                                         );
                                         let name_resp = ui.label(RichText::new(&file.name).strong());
                                         dup_copy_menu(&name_resp, file, &mut exclude_folder);
@@ -195,7 +195,7 @@ impl HanapApp {
                                     let path_resp = ui.label(
                                         RichText::new(&file.path)
                                             .small()
-                                            .color(Color32::LIGHT_GRAY),
+                                            .color(theme::text_secondary()),
                                     );
                                     dup_copy_menu(&path_resp, file, &mut exclude_folder);
                                     ui.horizontal(|ui| {
@@ -223,7 +223,7 @@ impl HanapApp {
                                         if ui
                                             .small_button(
                                                 RichText::new("🗑 Move to Recycle Bin")
-                                                    .color(Color32::from_rgb(255, 130, 130)),
+                                                    .color(theme::danger()),
                                             )
                                             .clicked()
                                         {

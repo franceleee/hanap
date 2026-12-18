@@ -128,7 +128,7 @@ impl HanapApp {
                 "Every folder uses the universal view. Changing the layout, sort, groups, zoom or columns in a normal folder changes it for all of them. The folders below keep their own view instead: add one with the folder-view button in the toolbar or by right-clicking a folder.",
             )
             .small()
-            .color(theme::TEXT_SECONDARY),
+            .color(theme::text_secondary()),
         );
         ui.add_space(6.0);
         ui.label(format!(
@@ -141,7 +141,7 @@ impl HanapApp {
         let mut remove: Option<usize> = None;
         let mut changed = false;
         if self.config.folder_view_exceptions.is_empty() {
-            ui.label(RichText::new("No folders with their own view.").color(theme::TEXT_MUTED));
+            ui.label(RichText::new("No folders with their own view.").color(theme::text_muted()));
         } else {
             egui::Grid::new("folder_view_exceptions")
                 .spacing([14.0, 4.0])
@@ -160,7 +160,7 @@ impl HanapApp {
                         {
                             changed = true;
                         }
-                        ui.label(RichText::new(ex.view.summary()).small().color(theme::TEXT_SECONDARY));
+                        ui.label(RichText::new(ex.view.summary()).small().color(theme::text_secondary()));
                         ui.horizontal(|ui| {
                             if crate::ui_icons::button(ui, crate::ui_icons::Icon::Open, "Open this folder", true).clicked() {
                                 open = Some(ex.path.clone());

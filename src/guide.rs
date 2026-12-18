@@ -20,7 +20,7 @@ pub fn show(ui: &mut Ui) {
     let mut key: String = ui.data_mut(|d| d.get_temp(kid)).unwrap_or_else(|| "start".to_string());
 
     ui.horizontal(|ui| {
-        ui.label(theme::semibold("Guide", 20.0).color(theme::ACCENT));
+        ui.label(theme::semibold("Guide", 20.0).color(theme::accent()));
         ui.add_space(12.0);
         let r = ui.add(
             egui::TextEdit::singleline(&mut q)
@@ -28,7 +28,7 @@ pub fn show(ui: &mut Ui) {
                 .desired_width(360.0),
         );
         crate::ui_icons::text_menu(&r, &mut q);
-        ui.label(RichText::new(format!("Hanap {} (build {})", env!("CARGO_PKG_VERSION"), env!("HANAP_BUILD"))).small().color(theme::TEXT_MUTED));
+        ui.label(RichText::new(format!("Hanap {} (build {})", env!("CARGO_PKG_VERSION"), env!("HANAP_BUILD"))).small().color(theme::text_muted()));
     });
     ui.separator();
 
@@ -48,7 +48,7 @@ pub fn show(ui: &mut Ui) {
                 for e in &hits {
                     if e.section != last {
                         ui.add_space(6.0);
-                        ui.label(RichText::new(e.section).strong().color(theme::ACCENT_SOFT));
+                        ui.label(RichText::new(e.section).strong().color(theme::accent_soft()));
                         last = e.section;
                     }
                     if ui.selectable_label(e.key == key, e.title).clicked() {
@@ -56,7 +56,7 @@ pub fn show(ui: &mut Ui) {
                     }
                 }
                 if hits.is_empty() {
-                    ui.label(RichText::new("Nothing matches. Try other words.").color(theme::TEXT_MUTED));
+                    ui.label(RichText::new("Nothing matches. Try other words.").color(theme::text_muted()));
                 }
             });
         });
@@ -64,7 +64,7 @@ pub fn show(ui: &mut Ui) {
     egui::CentralPanel::default().show_inside(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if let Some(e) = ENTRIES.iter().find(|e| e.key == key) {
-                ui.label(RichText::new(e.section).small().color(theme::TEXT_MUTED));
+                ui.label(RichText::new(e.section).small().color(theme::text_muted()));
                 ui.label(theme::semibold(e.title, 22.0));
                 ui.add_space(6.0);
                 ui.label(RichText::new(e.short).size(16.0));
@@ -75,7 +75,7 @@ pub fn show(ui: &mut Ui) {
                     ui.label(
                         RichText::new(format!("Also searched as: {}", e.aka.join(", ")))
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                 }
                 ui.add_space(14.0);

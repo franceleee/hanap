@@ -14,14 +14,14 @@ impl HanapApp {
                             self.total_files, self.total_videos
                         ))
                         .small()
-                        .color(theme::ACCENT_SOFT),
+                        .color(theme::accent_soft()),
                     );
                     ui.label(
                         RichText::new(
                             "Mark archive drives (like B:\\) as Archive so Hanap keeps them searchable without constantly rescanning or spinning them up.",
                         )
                         .small()
-                        .color(Color32::LIGHT_GRAY),
+                        .color(theme::text_secondary()),
                     );
                     ui.add_space(6.0);
 
@@ -163,29 +163,7 @@ impl HanapApp {
 
                     ui.add_space(16.0);
                     ui.separator();
-                    ui.heading("Appearance & Text Size");
-                    ui.label(
-                        RichText::new(
-                            "Adjust the base font size across file lists, menus, and panels.",
-                        )
-                        .small()
-                        .color(theme::TEXT_SECONDARY),
-                    );
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        for (label, size) in [
-                            ("Compact (13.5)", 13.5_f32),
-                            ("Standard (15.0)", 15.0_f32),
-                            ("Large (16.5)", 16.5_f32),
-                        ] {
-                            let selected = (self.config.ui_font_size - size).abs() < 0.25;
-                            if ui.selectable_label(selected, label).clicked() {
-                                self.config.ui_font_size = size;
-                                theme::apply_theme(ctx, size);
-                                let _ = self.config.save();
-                            }
-                        }
-                    });
+                    self.ui_appearance_settings(ctx, ui);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         ui.label("Seasonal flourish:");
@@ -244,13 +222,13 @@ impl HanapApp {
                             "Adds 'Open in Hanap' when you right-click any folder, drive, or folder background in Windows Explorer (no admin rights needed).",
                         )
                         .small()
-                        .color(Color32::LIGHT_GRAY),
+                        .color(theme::text_secondary()),
                     );
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         if self.context_menu_installed {
                             ui.colored_label(
-                                theme::SUCCESS,
+                                theme::success(),
                                 "✔ 'Open in Hanap' is installed in Windows right-click menu",
                             );
                             if ui.button("Remove from Right-Click Menu").clicked() {
@@ -312,13 +290,13 @@ impl HanapApp {
                             "Routes Win+E / desktop / shell folder opens directly into Hanap via per-user HKCU registry keys (no admin needed, CLSID/shell: links auto-forward to explorer.exe). Restorable in 1 click.",
                         )
                         .small()
-                        .color(Color32::LIGHT_GRAY),
+                        .color(theme::text_secondary()),
                     );
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         if self.default_fm_installed {
                             ui.colored_label(
-                                theme::SUCCESS,
+                                theme::success(),
                                 "✔ Hanap is set as your default folder handler",
                             );
                             if ui.button("Restore Windows Explorer Default").clicked() {
@@ -377,9 +355,9 @@ impl HanapApp {
                         };
                         ui.colored_label(
                             if ff_ok {
-                                theme::SUCCESS
+                                theme::success()
                             } else {
-                                theme::WARNING
+                                theme::warning()
                             },
                             ff_text,
                         );

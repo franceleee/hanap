@@ -121,9 +121,9 @@ pub(super) fn column_resizer(
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }
     let color = if hovered {
-        theme::ACCENT
+        theme::accent()
     } else {
-        theme::BORDER_SUBTLE
+        theme::border_subtle()
     };
     ui.painter().line_segment(
         [
@@ -202,7 +202,7 @@ pub(super) fn paint_aligned_cell_dimmed(
         );
         let pos = egui::pos2(text_rect.left(), rect.center().y - galley.size().y * 0.5);
         let color = if dimmed {
-            Color32::from_gray(145)
+            theme::text_muted()
         } else {
             ui.visuals().text_color()
         };
@@ -222,16 +222,16 @@ pub(super) fn details_header_cell(
     font_size: f32,
 ) -> egui::Response {
     let color = if is_sorted {
-        theme::ACCENT_SOFT
+        theme::accent_soft()
     } else {
-        theme::TEXT_SECONDARY
+        theme::text_secondary()
     };
     paint_aligned_cell_dimmed(
         ui,
         Vec2::new(width, height),
         theme::semibold(title, font_size).color(color),
         None,
-        Some(theme::BG_ELEVATED),
+        Some(theme::bg_elevated()),
         false,
     )
 }

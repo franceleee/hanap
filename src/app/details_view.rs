@@ -33,10 +33,13 @@ impl HanapApp {
             HashSet::new()
         };
         let pinned_snapshot = self.config.pinned_folders.clone();
-        let row_height = (self.config.ui_font_size * 2.0).max(28.0);
+        // [Claude] 1.0.20: rows use the file list font; the header uses the interface font.
+        let row_font_size = theme::file_font_size(ui.ctx());
+        let row_font = theme::file_font(ui.ctx(), 1.0);
+        let row_height = ui.fonts(|f| f.row_height(&row_font)).max(row_font_size) * 1.55;
+        let row_height = row_height.max(28.0);
         let header_height = 30.0;
         let header_font_size = (self.config.ui_font_size - 1.5).max(12.0);
-        let row_font_size = self.config.ui_font_size;
 
         let mut scroll_bg: Option<egui::Response> = None;
         let mut scroll_out_metrics: Option<(f32, f32)> = None;
@@ -47,7 +50,7 @@ impl HanapApp {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let header_resp = egui::Frame::none()
-                        .fill(theme::BG_BASE)
+                        .fill(theme::bg_base())
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -90,7 +93,7 @@ impl HanapApp {
                                                     egui::pos2(bar_x, resp.rect.top() + 3.0),
                                                     egui::pos2(bar_x, resp.rect.bottom() - 3.0),
                                                 ],
-                                                egui::Stroke::new(2.0_f32, theme::ACCENT),
+                                                egui::Stroke::new(2.0_f32, theme::accent()),
                                             );
                                         }
                                     }
@@ -392,20 +395,20 @@ impl HanapApp {
             let highlight_rect = row_rect.shrink2(Vec2::new(2.0, 1.0));
             if is_selected {
                 ui.painter()
-                    .rect_filled(highlight_rect, 0.0, theme::BG_SELECTED);
+                    .rect_filled(highlight_rect, 0.0, theme::bg_selected());
                 ui.painter().rect_stroke(
                     highlight_rect,
                     0.0,
-                    egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE),
+                    egui::Stroke::new(1.0_f32, theme::border_active()),
                 );
                 let accent_bar = egui::Rect::from_min_size(
                     egui::pos2(highlight_rect.left() + 1.0, highlight_rect.top() + 3.0),
                     Vec2::new(3.0, (highlight_rect.height() - 6.0).max(4.0)),
                 );
-                ui.painter().rect_filled(accent_bar, 0.0, theme::ACCENT);
+                ui.painter().rect_filled(accent_bar, 0.0, theme::accent());
             } else if resp.hovered() {
                 ui.painter()
-                    .rect_filled(highlight_rect, 0.0, theme::BG_HOVER);
+                    .rect_filled(highlight_rect, 0.0, theme::bg_hover());
             }
 
             if self.config.show_item_checkboxes {
@@ -453,20 +456,20 @@ impl HanapApp {
                     format_column_cell(rec, col.id, max_chars)
                 };
                 let cell_color = if is_cut {
-                    theme::TEXT_MUTED
+                    theme::text_muted()
                 } else if col.id == ColumnId::Name {
                     if is_selected {
-                        Color32::WHITE
+                        theme::text_strong()
                     } else {
-                        theme::TEXT_PRIMARY
+                        theme::text_primary()
                     }
                 } else if is_selected {
-                    theme::TEXT_PRIMARY
+                    theme::text_primary()
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::text_secondary()
                 };
                 let galley =
-                    egui::WidgetText::from(RichText::new(text).size(font_size).color(cell_color))
+                    egui::WidgetText::from(RichText::new(text).font(egui::FontId::new(font_size, theme::files_family())).color(cell_color))
                         .into_galley(
                             ui,
                             Some(egui::TextWrapMode::Truncate),

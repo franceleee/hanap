@@ -1,6 +1,8 @@
 //! Brushed-metal icon art (cut from Franz's icon sheet) plus painted file icons.
 //! Textures load once on first use and stay cached in egui memory.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use egui::{pos2, Color32, Context, Rect, Stroke, TextureHandle, Vec2};
 
 use crate::theme;
@@ -36,15 +38,143 @@ fn bytes(a: Art) -> &'static [u8] {
     }
 }
 
+/// [Claude] 1.0.20: the blue glow around the folder pictures (Drives & Settings, Appearance).
+static FOLDER_GLOW: AtomicBool = AtomicBool::new(true);
+
+pub fn set_folder_glow(on: bool) {
+    FOLDER_GLOW.store(on, Ordering::Relaxed);
+}
+
+fn is_folder(a: Art) -> bool {
+    !matches!(a, Art::DriveGray | Art::DriveBlue | Art::DriveRed | Art::DriveOffline)
+}
+
+/// [Claude] 1.0.20: on a light colour scheme the dark haze around the folder pictures looks
+/// like a smudge; there it is faded out (the blue rim stays when the glow is on).
+static LIGHT_BACKGROUND: AtomicBool = AtomicBool::new(false);
+
+pub fn set_light_background(on: bool) {
+    LIGHT_BACKGROUND.store(on, Ordering::Relaxed);
+}
+
+/// The see-through haze outside a picture's solid outline (reached from the picture's edge
+/// without crossing a solid pixel), and each pixel's distance in pixels from that haze.
+fn outer_haze(img: &image::RgbaImage) -> (Vec<bool>, Vec<u16>) {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let solid = |x: usize, y: usize| img.get_pixel(x as u32, y as u32).0[3] >= 250;
+    let mut outer = vec![false; w * h];
+    let mut queue = std::collections::VecDeque::new();
+    for x in 0..w {
+        queue.push_back((x, 0));
+        queue.push_back((x, h - 1));
+    }
+    for y in 0..h {
+        queue.push_back((0, y));
+        queue.push_back((w - 1, y));
+    }
+    while let Some((x, y)) = queue.pop_front() {
+        let i = y * w + x;
+        if outer[i] || solid(x, y) {
+            continue;
+        }
+        outer[i] = true;
+        if x > 0 {
+            queue.push_back((x - 1, y));
+        }
+        if x + 1 < w {
+            queue.push_back((x + 1, y));
+        }
+        if y > 0 {
+            queue.push_back((x, y - 1));
+        }
+        if y + 1 < h {
+            queue.push_back((x, y + 1));
+        }
+    }
+    let mut dist = vec![u16::MAX; w * h];
+    let mut queue = std::collections::VecDeque::new();
+    for (i, o) in outer.iter().enumerate() {
+        if *o {
+            dist[i] = 0;
+            queue.push_back(i);
+        }
+    }
+    while let Some(i) = queue.pop_front() {
+        let (x, y) = (i % w, i / w);
+        let d = dist[i] + 1;
+        let mut visit = |j: usize| {
+            if dist[j] > d {
+                dist[j] = d;
+                queue.push_back(j);
+            }
+        };
+        if x > 0 {
+            visit(i - 1);
+        }
+        if x + 1 < w {
+            visit(i + 1);
+        }
+        if y > 0 {
+            visit(i - w);
+        }
+        if y + 1 < h {
+            visit(i + w);
+        }
+    }
+    (outer, dist)
+}
+
+/// Takes the blue glow off a folder picture: the haze outside the outline goes, the glowing
+/// blue rim becomes dark steel, and the blue tint inside turns grey.
+pub fn remove_glow(img: &mut image::RgbaImage) {
+    let (outer, dist) = outer_haze(img);
+    let w = img.width() as usize;
+    for (x, y, px) in img.enumerate_pixels_mut() {
+        let i = y as usize * w + x as usize;
+        let [r, g, b, a] = px.0;
+        if a == 0 {
+            continue;
+        }
+        if outer[i] {
+            px.0[3] = 0;
+            continue;
+        }
+        let (rf, gf, bf) = (r as f32, g as f32, b as f32);
+        let l = 0.299 * rf + 0.587 * gf + 0.114 * bf;
+        let blue = ((bf - (rf + gf) / 2.0) / 25.0).clamp(0.0, 1.0);
+        let t = if dist[i] <= 7 { l * 0.5 } else { l };
+        let mixc = |c: f32| (c + (t - c) * blue).round().clamp(0.0, 255.0) as u8;
+        px.0 = [mixc(rf), mixc(gf), mixc(bf), a];
+    }
+}
+
+/// Removes the dark haze outside a folder picture (for light colour schemes).
+pub fn fade_haze(img: &mut image::RgbaImage) {
+    let (outer, _) = outer_haze(img);
+    let w = img.width() as usize;
+    for (x, y, px) in img.enumerate_pixels_mut() {
+        if outer[y as usize * w + x as usize] {
+            px.0[3] = 0;
+        }
+    }
+}
+
 pub fn texture(ctx: &Context, a: Art) -> Option<TextureHandle> {
-    let id = egui::Id::new(("hanap_art", a));
+    let glow = !is_folder(a) || FOLDER_GLOW.load(Ordering::Relaxed);
+    let light = is_folder(a) && LIGHT_BACKGROUND.load(Ordering::Relaxed);
+    let id = egui::Id::new(("hanap_art", a, glow, light));
     if let Some(t) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
         return Some(t);
     }
-    let img = image::load_from_memory(bytes(a)).ok()?.to_rgba8();
+    let mut img = image::load_from_memory(bytes(a)).ok()?.to_rgba8();
+    if !glow {
+        remove_glow(&mut img);
+    } else if light {
+        fade_haze(&mut img);
+    }
     let size = [img.width() as usize, img.height() as usize];
     let ci = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-    let t = ctx.load_texture(format!("art_{:?}", a), ci, egui::TextureOptions::LINEAR);
+    let t = ctx.load_texture(format!("art_{:?}_{}_{}", a, glow, light), ci, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, t.clone()));
     Some(t)
 }
@@ -124,6 +254,14 @@ fn category_color(cat: &str) -> Color32 {
     }
 }
 
+/// [Claude] 1.0.20: where paint_file draws the page inside `rect` (the opens-with badge sits on
+/// its corner).
+pub fn file_page_rect(rect: Rect) -> Rect {
+    let s = rect.width().min(rect.height());
+    let h = s * 0.92;
+    Rect::from_center_size(rect.center(), Vec2::new(h * 0.76, h))
+}
+
 /// Angular steel page with a cut corner, a colour band for the kind and the extension.
 /// Scales to fill `rect`.
 pub fn paint_file(ui: &egui::Ui, rect: Rect, ext: &str, cat: &str, tint: Color32) {
@@ -164,7 +302,7 @@ pub fn paint_file(ui: &egui::Ui, rect: Rect, ext: &str, cat: &str, tint: Color32
     ));
     let mut closed = pts.clone();
     closed.push(pts[0]);
-    p.add(egui::Shape::line(closed, Stroke::new((s * 0.02).max(1.0), mul(theme::ACCENT_SOFT))));
+    p.add(egui::Shape::line(closed, Stroke::new((s * 0.02).max(1.0), mul(theme::accent_soft()))));
     let band = Rect::from_min_size(pos2(page.left(), page.bottom() - h * 0.3), Vec2::new(w, h * 0.18));
     p.rect_filled(band, 0.0, mul(category_color(cat)));
     if !ext.is_empty() && s >= 28.0 {

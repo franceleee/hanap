@@ -7,6 +7,16 @@ use crate::models::FlourishMode;
 
 const PARTICLE_COUNT: usize = 45;
 
+/// [Claude] 1.0.20: white snow and stars vanish on a light colour scheme; there they are drawn
+/// in the scheme's faint text colour instead.
+fn on_light_bg(c: Color32) -> Color32 {
+    if crate::theme::is_light() {
+        crate::theme::with_alpha(crate::theme::text_muted(), c.a())
+    } else {
+        c
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Particle {
     /// Normalized X position (0.0..1.0)
@@ -175,6 +185,7 @@ impl SeasonalFlourish {
                         1 => Color32::from_rgba_unmultiplied(200, 228, 255, alpha),
                         _ => Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
                     };
+                    let color = on_light_bg(color);
 
                     let center = Pos2::new(px, py);
                     if p.size > 3.6 {
@@ -265,7 +276,7 @@ impl SeasonalFlourish {
                     let py = rect.top() + (p.y - sky.y * depth).rem_euclid(1.0) * h;
                     let twinkle = 0.25 + 0.75 * ((t * 1.4 + p.phase).sin() * 0.5 + 0.5);
                     let alpha = (115.0 * twinkle) as u8;
-                    let color = Color32::from_rgba_unmultiplied(215, 230, 255, alpha);
+                    let color = on_light_bg(Color32::from_rgba_unmultiplied(215, 230, 255, alpha));
                     painter.circle_filled(Pos2::new(px, py), p.size * 0.45, color);
                 }
                 FlourishMode::Auto | FlourishMode::Off => {}

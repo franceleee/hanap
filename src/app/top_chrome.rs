@@ -15,9 +15,9 @@ impl HanapApp {
             for (idx, tab) in self.search_tabs.iter().enumerate() {
                 let selected = idx == self.active_search_tab;
                 let (fill, stroke) = if selected {
-                    (theme::BG_SELECTED, egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE))
+                    (theme::bg_selected(), egui::Stroke::new(1.0_f32, theme::border_active()))
                 } else {
-                    (theme::BG_PANEL, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE))
+                    (theme::bg_panel(), egui::Stroke::new(1.0_f32, theme::border_hairline()))
                 };
                 egui::Frame::none()
                     .fill(fill)
@@ -27,12 +27,12 @@ impl HanapApp {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
-                            let icon_col = if selected { theme::ACCENT_SOFT } else { theme::TEXT_SECONDARY };
+                            let icon_col = if selected { theme::accent_soft() } else { theme::text_secondary() };
                             let (icon_rect, icon_resp) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::click());
                             if ui.is_rect_visible(icon_rect) {
                                 ui_icons::paint(ui, tab.tab_icon(), icon_rect.center(), icon_col);
                             }
-                            let lbl_col = if selected { Color32::WHITE } else { theme::TEXT_SECONDARY };
+                            let lbl_col = if selected { theme::text_strong() } else { theme::text_secondary() };
                             let lbl_resp = ui.add(
                                 egui::Label::new(RichText::new(tab.title()).color(lbl_col))
                                     .sense(egui::Sense::click()),
@@ -163,7 +163,7 @@ impl HanapApp {
                         .fixed_pos(area_pos)
                         .show(ui.ctx(), |ui| {
                             egui::Frame::popup(ui.style())
-                                .fill(theme::BG_SURFACE)
+                                .fill(theme::bg_surface())
                                 .show(ui, |ui| {
                                     ui.set_min_width(addr_w.max(240.0));
                                     for sug in &self.address_suggestions {
@@ -190,8 +190,8 @@ impl HanapApp {
                 let mut activate_edit = false;
 
                 egui::Frame::none()
-                    .fill(theme::BG_BASE)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                    .fill(theme::bg_base())
+                    .stroke(egui::Stroke::new(1.0_f32, theme::border_subtle()))
                     .rounding(0.0)
                     .inner_margin(egui::Margin::symmetric(6.0, 3.0))
                     .show(ui, |ui| {
@@ -221,7 +221,7 @@ impl HanapApp {
                                 TabLocation::AllIndexed => {
                                     ui.label(
                                         RichText::new("All Indexed Files")
-                                            .color(theme::ACCENT_SOFT),
+                                            .color(theme::accent_soft()),
                                     );
                                 }
                                 TabLocation::Folder(p) => {
@@ -234,7 +234,7 @@ impl HanapApp {
                                             ui.painter().rect_stroke(
                                                 btn_resp.rect,
                                                 0.0,
-                                                egui::Stroke::new(1.0_f32, theme::ACCENT),
+                                                egui::Stroke::new(1.0_f32, theme::accent()),
                                             );
                                         }
                                         if btn_resp.clicked() {
@@ -261,7 +261,7 @@ impl HanapApp {
                                                     ui.label(
                                                         RichText::new("(No subfolders)")
                                                             .small()
-                                                            .color(theme::TEXT_MUTED),
+                                                            .color(theme::text_muted()),
                                                     );
                                                 } else {
                                                     egui::ScrollArea::vertical()
@@ -368,7 +368,7 @@ impl HanapApp {
             ui_icons::menu_icon_id(ui, "search_filter_menu", Icon::Filter, "Search filters", false, |ui| {
                 ui.set_min_width(190.0);
                 if matches!(tab.location, TabLocation::Folder(_)) {
-                    ui.label(RichText::new("Scope").small().color(theme::TEXT_MUTED));
+                    ui.label(RichText::new("Scope").small().color(theme::text_muted()));
                     if ui.selectable_label(!tab.search_all_drives, "Current Folder").clicked() {
                         tab.search_all_drives = false;
                         tab.dirty = true;
@@ -380,7 +380,7 @@ impl HanapApp {
                     ui.separator();
                 }
 
-                ui.label(RichText::new("Category").small().color(theme::TEXT_MUTED));
+                ui.label(RichText::new("Category").small().color(theme::text_muted()));
                 for cat in FileCategory::ALL_FILTERS {
                     if ui
                         .selectable_label(tab.query.category == cat, cat.label())
@@ -395,7 +395,7 @@ impl HanapApp {
                     && (!matches!(tab.location, TabLocation::Folder(_)) || tab.search_all_drives)
                 {
                     ui.separator();
-                    ui.label(RichText::new("Drive").small().color(theme::TEXT_MUTED));
+                    ui.label(RichText::new("Drive").small().color(theme::text_muted()));
                     if ui
                         .selectable_label(tab.query.drive_filter.is_none(), "All Drives")
                         .clicked()
@@ -418,7 +418,7 @@ impl HanapApp {
                 }
 
                 ui.separator();
-                ui.label(RichText::new("Quick tokens").small().color(theme::TEXT_MUTED));
+                ui.label(RichText::new("Quick tokens").small().color(theme::text_muted()));
                 for (label, token) in [
                     ("MP4 files (ext:mp4)", "ext:mp4"),
                     ("Videos (kind:video)", "kind:video"),
@@ -624,7 +624,7 @@ impl HanapApp {
             ui_icons::menu_icon_id(ui, "toolbar_sort_group", Icon::Sort, &sort_tip, false, |ui| {
                 ui.set_min_width(175.0);
                 let tab = &mut self.search_tabs[self.active_search_tab];
-                ui.label(RichText::new("Sort by").small().color(theme::TEXT_MUTED));
+                ui.label(RichText::new("Sort by").small().color(theme::text_muted()));
                 for sf in ColumnId::ALL {
                     if ui
                         .selectable_value(&mut tab.query.sort_field, sf, sf.label())
@@ -634,7 +634,7 @@ impl HanapApp {
                     }
                 }
                 ui.separator();
-                ui.label(RichText::new("Order").small().color(theme::TEXT_MUTED));
+                ui.label(RichText::new("Order").small().color(theme::text_muted()));
                 if ui
                     .selectable_label(tab.query.sort_order == SortOrder::Asc, "Ascending ↑")
                     .clicked()
@@ -650,7 +650,7 @@ impl HanapApp {
                     tab.dirty = true;
                 }
                 ui.separator();
-                ui.label(RichText::new("Group by").small().color(theme::TEXT_MUTED));
+                ui.label(RichText::new("Group by").small().color(theme::text_muted()));
                 let prev_group = self.config.group_by;
                 for gb in GroupBy::ALL {
                     ui.selectable_value(&mut self.config.group_by, gb, gb.label());
@@ -665,7 +665,7 @@ impl HanapApp {
             let mut autofit_all_toolbar = false;
             ui_icons::menu_icon_id(ui, "toolbar_view_menu", Icon::View, &view_tip, false, |ui| {
                 ui.set_min_width(210.0);
-                ui.label(RichText::new("Layout").small().color(theme::TEXT_MUTED));
+                ui.label(RichText::new("Layout").small().color(theme::text_muted()));
                 let prev_view = self.config.view_mode;
                 for vm in ViewMode::ALL {
                     ui.selectable_value(&mut self.config.view_mode, vm, vm.label());
@@ -676,7 +676,7 @@ impl HanapApp {
 
                 if self.config.view_mode.is_icon_grid() {
                     ui.separator();
-                    ui.label(RichText::new("Thumbnail zoom").small().color(theme::TEXT_MUTED));
+                    ui.label(RichText::new("Thumbnail zoom").small().color(theme::text_muted()));
                     if ui
                         .add(
                             egui::Slider::new(&mut self.config.thumb_scale, 0.55..=2.2)
@@ -717,7 +717,7 @@ impl HanapApp {
                 }
 
                 ui.separator();
-                ui.label(RichText::new("Show").small().color(theme::TEXT_MUTED));
+                ui.label(RichText::new("Show").small().color(theme::text_muted()));
                 if ui
                     .checkbox(&mut self.config.show_hidden_files, "Hidden & system files")
                     .changed()

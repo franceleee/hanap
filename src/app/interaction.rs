@@ -43,7 +43,7 @@ impl HanapApp {
                         idx_num, total, state.dest_dir
                     ))
                     .small()
-                    .color(theme::TEXT_SECONDARY),
+                    .color(theme::text_secondary()),
                 );
                 ui.add_space(6.0);
                 ui.label(RichText::new(format!(
@@ -238,13 +238,13 @@ impl HanapApp {
                     mrect,
                     0.0,
                     Color32::from_rgba_unmultiplied(
-                        theme::ACCENT.r(),
-                        theme::ACCENT.g(),
-                        theme::ACCENT.b(),
+                        theme::accent().r(),
+                        theme::accent().g(),
+                        theme::accent().b(),
                         38,
                     ),
                 );
-                painter.rect_stroke(mrect, 0.0, egui::Stroke::new(1.0_f32, theme::ACCENT));
+                painter.rect_stroke(mrect, 0.0, egui::Stroke::new(1.0_f32, theme::accent()));
 
                 let tab = &mut self.search_tabs[self.active_search_tab];
                 if !self.marquee_additive {
@@ -313,9 +313,9 @@ impl HanapApp {
             rect,
             0.0,
             if is_selected {
-                theme::ACCENT
+                theme::accent()
             } else {
-                theme::BG_SURFACE
+                theme::bg_surface()
             },
         );
         painter.rect_stroke(
@@ -324,9 +324,9 @@ impl HanapApp {
             egui::Stroke::new(
                 1.0_f32,
                 if is_selected {
-                    theme::ACCENT
+                    theme::accent()
                 } else {
-                    theme::BORDER_SUBTLE
+                    theme::border_subtle()
                 },
             ),
         );
@@ -421,7 +421,7 @@ impl HanapApp {
                 ui.painter().rect_stroke(
                     rect,
                     0.0,
-                    egui::Stroke::new(2.0_f32, theme::ACCENT),
+                    egui::Stroke::new(2.0_f32, theme::accent()),
                 );
                 self.drop_target_folder = Some(rec.path.clone());
             }
@@ -505,7 +505,7 @@ impl HanapApp {
             .default_width(380.0)
             .show(ctx, |ui| {
                 ui.colored_label(
-                    theme::DANGER,
+                    theme::danger(),
                     format!(
                         "Are you sure you want to permanently delete {} item(s)? This bypasses the Recycle Bin.",
                         paths.len()
@@ -521,7 +521,7 @@ impl HanapApp {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if ui
-                        .button(RichText::new("Yes, Delete Permanently").color(theme::DANGER))
+                        .button(RichText::new("Yes, Delete Permanently").color(theme::danger()))
                         .clicked()
                     {
                         confirm = true;

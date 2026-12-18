@@ -18,8 +18,10 @@ impl HanapApp {
             .iter()
             .cloned()
             .collect();
-        let row_height = (self.config.ui_font_size * 1.9).max(26.0);
-        let col_w = 290.0;
+        // [Claude] 1.0.20: rows and columns grow with the file list font.
+        let fs = theme::file_font_size(ui.ctx());
+        let row_height = (fs * 1.9).max(26.0);
+        let col_w = 290.0 * (fs / 15.0).max(1.0);
         let cols = ((ui.available_width() / col_w).floor() as usize).max(1);
         self.last_grid_cols = cols;
         let total_items = self.search_tabs[self.active_search_tab].results.len();
@@ -76,13 +78,13 @@ impl HanapApp {
                             let resp = paint_aligned_cell_dimmed(
                                 ui,
                                 Vec2::new(col_w - 6.0, row_height),
-                                label,
+                                RichText::new(label).font(theme::file_font(ui.ctx(), 1.0)),
                                 if is_sel {
-                                    Some(theme::BG_SELECTED)
+                                    Some(theme::bg_selected())
                                 } else {
                                     None
                                 },
-                                Some(theme::BG_HOVER),
+                                Some(theme::bg_hover()),
                                 is_cut,
                             )
                             .on_hover_text(&rec.path);
@@ -158,8 +160,10 @@ impl HanapApp {
             .cloned()
             .collect();
 
-        let tile_w = 290.0;
-        let tile_h = 68.0;
+        let fs = theme::file_font_size(ui.ctx());
+        let tile_w = 290.0 * (fs / 15.0).max(1.0);
+        let (name_h, small_h) = file_line_heights(ui);
+        let tile_h = (name_h + 2.0 * small_h + 12.0).max(68.0);
         let spacing = 8.0;
         let row_step = tile_h + spacing;
         let cols = ((ui.available_width() / (tile_w + spacing)).floor() as usize).max(1);
@@ -255,7 +259,7 @@ impl HanapApp {
         actions: &mut Vec<ItemAction>,
     ) {
         let name_color = if is_cut {
-            Color32::from_gray(145)
+            theme::text_muted()
         } else {
             ui.visuals().text_color()
         };
@@ -267,14 +271,14 @@ impl HanapApp {
 
         if ui.is_rect_visible(rect) {
             if is_selected {
-                ui.painter().rect_filled(rect, 0.0, theme::BG_SELECTED);
+                ui.painter().rect_filled(rect, 0.0, theme::bg_selected());
                 ui.painter().rect_stroke(
                     rect,
                     0.0,
-                    egui::Stroke::new(1.0_f32, theme::BORDER_ACTIVE),
+                    egui::Stroke::new(1.0_f32, theme::border_active()),
                 );
             } else if resp.hovered() {
-                ui.painter().rect_filled(rect, 0.0, theme::BG_HOVER);
+                ui.painter().rect_filled(rect, 0.0, theme::bg_hover());
             }
 
             if self.config.show_item_checkboxes {
@@ -286,7 +290,7 @@ impl HanapApp {
             }
 
             let thumb_box = egui::Rect::from_min_size(
-                egui::pos2(rect.left() + 8.0, rect.top() + 10.0),
+                egui::pos2(rect.left() + 8.0, rect.center().y - 24.0),
                 Vec2::new(48.0, 48.0),
             );
             self.paint_small_thumb_or_icon(ui, rec, thumb_box, probe_queue);
@@ -303,25 +307,28 @@ impl HanapApp {
                 format_bytes(rec.size_bytes)
             };
 
+            // Three lines stacked by the file list font's real height, centred in the tile.
+            let (name_h, small_h) = file_line_heights(ui);
+            let top = rect.top() + ((rect.height() - (name_h + 2.0 * small_h)) / 2.0).max(4.0);
             let title_rect =
-                egui::Rect::from_min_size(egui::pos2(text_left, rect.top() + 6.0), Vec2::new(text_w, 20.0));
+                egui::Rect::from_min_size(egui::pos2(text_left, top - 2.0), Vec2::new(text_w, name_h + 4.0));
             if !self.render_inline_rename_at(ui, title_rect, &rec.path) {
                 let clip = rect.intersect(ui.clip_rect());
                 let painter = ui.painter().with_clip_rect(clip);
-                let g1 = egui::WidgetText::from(RichText::new(disp_name).strong().color(name_color))
+                let g1 = egui::WidgetText::from(RichText::new(disp_name).strong().font(theme::file_font(ui.ctx(), 1.0)).color(name_color))
                     .into_galley(ui, Some(egui::TextWrapMode::Truncate), text_w, egui::TextStyle::Body);
-                painter.galley(egui::pos2(text_left, rect.top() + 8.0), g1, name_color);
+                painter.galley(egui::pos2(text_left, top), g1, name_color);
             }
 
             let clip = rect.intersect(ui.clip_rect());
             let painter = ui.painter().with_clip_rect(clip);
-            let g2 = egui::WidgetText::from(RichText::new(type_line).small().color(Color32::LIGHT_GRAY))
+            let g2 = egui::WidgetText::from(RichText::new(type_line).font(theme::file_font(ui.ctx(), SMALL)).color(theme::text_secondary()))
                 .into_galley(ui, Some(egui::TextWrapMode::Truncate), text_w, egui::TextStyle::Body);
-            painter.galley(egui::pos2(text_left, rect.top() + 27.0), g2, Color32::LIGHT_GRAY);
+            painter.galley(egui::pos2(text_left, top + name_h), g2, theme::text_secondary());
 
-            let g3 = egui::WidgetText::from(RichText::new(meta_line).small().color(Color32::GRAY))
+            let g3 = egui::WidgetText::from(RichText::new(meta_line).font(theme::file_font(ui.ctx(), SMALL)).color(theme::text_muted()))
                 .into_galley(ui, Some(egui::TextWrapMode::Truncate), text_w, egui::TextStyle::Body);
-            painter.galley(egui::pos2(text_left, rect.top() + 44.0), g3, Color32::GRAY);
+            painter.galley(egui::pos2(text_left, top + name_h + small_h), g3, theme::text_muted());
         }
 
         self.finish_item_interactions(ctx, ui, idx, rec, rect, cb_rect, &resp, actions);
@@ -346,7 +353,8 @@ impl HanapApp {
             .collect();
 
         self.last_grid_cols = 1;
-        let row_h = 56.0;
+        let (name_h, small_h) = file_line_heights(ui);
+        let row_h = (name_h + small_h + 14.0).max(56.0);
         let total_items = self.search_tabs[self.active_search_tab].results.len();
 
         let restore_y = self.search_tabs[self.active_search_tab]
@@ -386,13 +394,13 @@ impl HanapApp {
                             ui.painter().rect_filled(
                                 rect,
                                 0.0,
-                                theme::BG_SELECTED,
+                                theme::bg_selected(),
                             );
                         } else if resp.hovered() {
                             ui.painter().rect_filled(
                                 rect,
                                 0.0,
-                                theme::BG_HOVER,
+                                theme::bg_hover(),
                             );
                         }
 
@@ -408,29 +416,30 @@ impl HanapApp {
                         };
 
                         let thumb_box = egui::Rect::from_min_size(
-                            egui::pos2(rect.left() + 8.0 + cb_shift, rect.top() + 6.0),
+                            egui::pos2(rect.left() + 8.0 + cb_shift, rect.center().y - 22.0),
                             Vec2::new(44.0, 44.0),
                         );
                         self.paint_small_thumb_or_icon(ui, &rec, thumb_box, &mut probe_queue);
 
-                        let right_meta_w = 240.0;
+                        let right_meta_w = 240.0 * (theme::file_font_size(ui.ctx()) / 15.0).max(1.0);
                         let left_x = thumb_box.right() + 12.0;
                         let name_w = (rect.right() - left_x - right_meta_w - 16.0).max(120.0);
                         let name_color = if is_cut {
-                            Color32::from_gray(145)
+                            theme::text_muted()
                         } else {
                             ui.visuals().text_color()
                         };
                         let disp_name = display_name_for(&rec, show_ext);
+                        let top = rect.top() + ((rect.height() - (name_h + small_h)) / 2.0).max(4.0);
                         let name_edit_rect = egui::Rect::from_min_size(
-                            egui::pos2(left_x, rect.top() + 6.0),
-                            Vec2::new(name_w, 20.0),
+                            egui::pos2(left_x, top - 2.0),
+                            Vec2::new(name_w, name_h + 4.0),
                         );
                         if !self.render_inline_rename_at(ui, name_edit_rect, &rec.path) {
                             let clip = rect.intersect(ui.clip_rect());
                             let painter = ui.painter().with_clip_rect(clip);
                             let g_name = egui::WidgetText::from(
-                                RichText::new(disp_name).strong().color(name_color),
+                                RichText::new(disp_name).strong().font(theme::file_font(ui.ctx(), 1.0)).color(name_color),
                             )
                             .into_galley(
                                 ui,
@@ -438,7 +447,7 @@ impl HanapApp {
                                 name_w,
                                 egui::TextStyle::Body,
                             );
-                            painter.galley(egui::pos2(left_x, rect.top() + 8.0), g_name, name_color);
+                            painter.galley(egui::pos2(left_x, top), g_name, name_color);
                         }
 
                         let clip = rect.intersect(ui.clip_rect());
@@ -449,7 +458,7 @@ impl HanapApp {
                             format!("{}  •  {}", friendly_type_label(&rec), rec.parent_dir)
                         };
                         let g_sub = egui::WidgetText::from(
-                            RichText::new(sub_info).small().color(Color32::GRAY),
+                            RichText::new(sub_info).font(theme::file_font(ui.ctx(), SMALL)).color(theme::text_muted()),
                         )
                         .into_galley(
                             ui,
@@ -458,15 +467,15 @@ impl HanapApp {
                             egui::TextStyle::Body,
                         );
                         painter.galley(
-                            egui::pos2(left_x, rect.top() + 29.0),
+                            egui::pos2(left_x, top + name_h),
                             g_sub,
-                            Color32::GRAY,
+                            theme::text_muted(),
                         );
 
                         let meta_x = (rect.right() - right_meta_w).max(left_x + 40.0);
                         let date_txt = format!("Date modified: {}", format_timestamp(rec.modified_ts));
                         let g_date = egui::WidgetText::from(
-                            RichText::new(date_txt).small().color(Color32::LIGHT_GRAY),
+                            RichText::new(date_txt).font(theme::file_font(ui.ctx(), SMALL)).color(theme::text_secondary()),
                         )
                         .into_galley(
                             ui,
@@ -475,9 +484,9 @@ impl HanapApp {
                             egui::TextStyle::Body,
                         );
                         painter.galley(
-                            egui::pos2(meta_x, rect.top() + 10.0),
+                            egui::pos2(meta_x, top + (name_h - small_h).max(0.0) / 2.0),
                             g_date,
-                            Color32::LIGHT_GRAY,
+                            theme::text_secondary(),
                         );
 
                         let size_txt = if rec.is_dir {
@@ -493,7 +502,7 @@ impl HanapApp {
                         };
                         if !size_txt.is_empty() {
                             let g_size = egui::WidgetText::from(
-                                RichText::new(size_txt).small().color(Color32::GRAY),
+                                RichText::new(size_txt).font(theme::file_font(ui.ctx(), SMALL)).color(theme::text_muted()),
                             )
                             .into_galley(
                                 ui,
@@ -502,9 +511,9 @@ impl HanapApp {
                                 egui::TextStyle::Body,
                             );
                             painter.galley(
-                                egui::pos2(meta_x, rect.top() + 29.0),
+                                egui::pos2(meta_x, top + name_h),
                                 g_size,
-                                Color32::GRAY,
+                                theme::text_muted(),
                             );
                         }
                     }
@@ -556,7 +565,7 @@ impl HanapApp {
                 probe_queue.push(rec.clone());
             }
             rec.thumb_path.clone()
-        } else if rec.category == "image" {
+        } else if rec.category == "image" || crate::thumbs::is_model(&rec.ext) {
             Some(rec.path.clone())
         } else {
             None
@@ -572,6 +581,7 @@ impl HanapApp {
                     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
+                self.paint_opener_badge(ui, rec, img_rect, false, false);
                 return;
             }
         }
@@ -580,6 +590,7 @@ impl HanapApp {
             return;
         }
         crate::art::paint_item(ui, thumb_box, &rec.name, &rec.ext, &rec.category, rec.is_dir, Color32::WHITE);
+        self.paint_opener_badge(ui, rec, crate::art::file_page_rect(thumb_box), true, false);
     }
 
     pub(super) fn ui_icon_grid_view(&mut self, ctx: &Context, ui: &mut egui::Ui) {
@@ -590,8 +601,14 @@ impl HanapApp {
         let (base_w, base_h, base_thumb_h) = self.config.view_mode.base_card_dims();
         let scale = self.config.thumb_scale.clamp(0.55, 2.2);
         let card_w = (base_w * scale).clamp(105.0, 520.0);
-        let card_h = (base_h * scale).clamp(96.0, 420.0);
         let thumb_h = (base_thumb_h * scale).clamp(48.0, 320.0);
+        // [Claude] 1.0.20: a larger file list font gets taller cards, so two name lines still fit.
+        let fs = theme::file_font_size(ui.ctx());
+        let name_extra = ui.fonts(|f| {
+            let line = |size: f32| f.row_height(&egui::FontId::new(size, theme::files_family()));
+            2.0 * (line(fs * SMALL) - line(15.0 * SMALL)).max(0.0)
+        });
+        let card_h = (base_h * scale).clamp(96.0, 420.0) + name_extra;
         let spacing = 8.0;
         let row_step = card_h + spacing;
         let cols = ((ui.available_width() / (card_w + spacing)).floor() as usize).max(1);
@@ -803,15 +820,15 @@ impl HanapApp {
 
         if ui.is_rect_visible(card_rect) {
             if sel_t > 0.0 {
-                ui.painter().rect_filled(card_rect, 0.0, theme::BG_SELECTED.gamma_multiply(sel_t));
+                ui.painter().rect_filled(card_rect, 0.0, theme::bg_selected().gamma_multiply(sel_t));
                 if anim_cfg.on(anim_cfg.select_glow) {
                     crate::anim::paint_glow(ui, card_rect, sel_t);
                 } else {
-                    ui.painter().rect_stroke(card_rect, 0.0, egui::Stroke::new(1.0_f32, theme::ACCENT));
+                    ui.painter().rect_stroke(card_rect, 0.0, egui::Stroke::new(1.0_f32, theme::accent()));
                 }
             }
             if !is_selected && hover_t > 0.0 {
-                ui.painter().rect_filled(card_rect, 0.0, theme::BG_HOVER.gamma_multiply(hover_t));
+                ui.painter().rect_filled(card_rect, 0.0, theme::bg_hover().gamma_multiply(hover_t));
             }
 
             if self.config.show_item_checkboxes {
@@ -840,7 +857,7 @@ impl HanapApp {
                     probe_queue.push(rec.clone());
                 }
                 rec.thumb_path.clone()
-            } else if rec.category == "image" {
+            } else if rec.category == "image" || crate::thumbs::is_model(&rec.ext) {
                 Some(rec.path.clone())
             } else {
                 None
@@ -848,6 +865,7 @@ impl HanapApp {
 
             let thumb_cap = (card_w.max(thumb_h) as u32).clamp(128, 512);
             let mut painted_thumb = false;
+            let mut picture_rect = crate::art::file_page_rect(thumb_box);
             if let Some(p) = preview_path {
                 if let Some(tex) = self.get_or_load_thumb(&p, thumb_cap) {
                     let img_size = fit_aspect(tex.size_vec2(), thumb_box.size());
@@ -864,6 +882,7 @@ impl HanapApp {
                         tint,
                     );
                     painted_thumb = true;
+                    picture_rect = img_rect;
                 }
             }
 
@@ -881,6 +900,7 @@ impl HanapApp {
             }
 
             crate::anim::paint_sheen(ui, thumb_box, sheen_t);
+            self.paint_opener_badge(ui, rec, picture_rect, !painted_thumb, is_cut);
 
             // Video duration badge overlay
             if let Some(dur) = rec.duration_sec {
@@ -926,13 +946,13 @@ impl HanapApp {
                 &rec.path,
             ) {
                 let name_color = if is_cut {
-                    Color32::from_gray(145)
+                    theme::text_muted()
                 } else {
                     ui.visuals().text_color()
                 };
                 let disp_name = display_name_for(rec, show_ext);
                 let name_galley = egui::WidgetText::from(
-                    RichText::new(disp_name).strong().small().color(name_color),
+                    RichText::new(disp_name).strong().font(theme::file_font(ui.ctx(), SMALL)).color(name_color),
                 )
                 .into_galley(
                     ui,
@@ -958,7 +978,16 @@ impl HanapApp {
             actions,
         );
         crate::anim::paint_ripple(ui, anim_id, card_rect, &anim_cfg);
-        crate::anim::paint_reveal(ui, card_rect.expand(1.0), reveal_t, theme::BG_BASE);
+        crate::anim::paint_reveal(ui, card_rect.expand(1.0), reveal_t, theme::bg_base());
         attach_item_context_menu(&card_resp, rec, selected_snapshot, pinned_snapshot, actions);
     }
+}
+
+/// [Claude] 1.0.20: second-line text in the file views, a step smaller than names.
+const SMALL: f32 = 0.87;
+
+/// Heights of a name line and a second line in the file list font.
+pub(super) fn file_line_heights(ui: &egui::Ui) -> (f32, f32) {
+    let (name, small) = (theme::file_font(ui.ctx(), 1.0), theme::file_font(ui.ctx(), SMALL));
+    ui.fonts(|f| (f.row_height(&name) + 2.0, f.row_height(&small) + 2.0))
 }
