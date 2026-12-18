@@ -114,6 +114,7 @@ impl HanapApp {
             });
             tab.navigate_to(prev.location, false);
             tab.restore_scroll_y = Some(prev.scroll_y);
+            self.flourish.turn_sky(crate::flourish::SkyTurn::Back);
             tab.pending_restore_selection = prev.primary_selected;
             self.selected_drive_root = None;
             self.inline_rename = None;
@@ -132,6 +133,7 @@ impl HanapApp {
             });
             tab.navigate_to(next.location, false);
             tab.restore_scroll_y = Some(next.scroll_y);
+            self.flourish.turn_sky(crate::flourish::SkyTurn::Forward);
             tab.pending_restore_selection = next.primary_selected;
             self.selected_drive_root = None;
             self.inline_rename = None;
@@ -161,6 +163,7 @@ impl HanapApp {
         let loc = self.search_tabs[self.active_search_tab].location.clone();
         match loc {
             TabLocation::Folder(path) => {
+                self.flourish.turn_sky(crate::flourish::SkyTurn::Up);
                 if let Some(parent) = parent_of_path(&path) {
                     self.navigate_active_tab(TabLocation::Folder(parent), true);
                 } else {
@@ -168,6 +171,7 @@ impl HanapApp {
                 }
             }
             TabLocation::AllIndexed => {
+                self.flourish.turn_sky(crate::flourish::SkyTurn::Up);
                 self.navigate_active_tab(TabLocation::ThisPc, true);
             }
             TabLocation::ThisPc => {}

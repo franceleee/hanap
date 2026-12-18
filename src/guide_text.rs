@@ -224,8 +224,8 @@ pub const ENTRIES: &[Entry] = &[
         section: "Animations",
         title: "Animations",
         short: "Hover fade, icon grow, metal sheen (off by default), selection glow, click ripple, scan-line reveal and drive bars. One master switch and a speed setting in Drives & Settings.",
-        long: "Every effect is drawn directly and only runs while it is moving, so Hanap uses no extra CPU when you are not touching it. Turn off the master switch and nothing animates. Speed: Slow, Normal or Fast. Each effect also has its own switch.",
-        aka: &["effects", "motion", "turn off animations", "speed"],
+        long: "Every effect is drawn directly and only runs while it is moving, so Hanap uses no extra CPU when you are not touching it. Turn off the master switch and nothing animates. Speed: Slow, Normal or Fast. Each effect also has its own switch.\n\nSeasonal flourish (Drives & Settings): falling snow, petals, fireflies, leaves or a starfield drawn over the window, or Off. Blossoms and autumn leaves fall as petal- and leaf-shaped pieces that turn over as they drift. With Starfield, every Back, Forward and Up looks at a slightly different part of the sky: Back looks left, Forward right, Up higher, so Back then Forward shows the same stars again.",
+        aka: &["effects", "motion", "turn off animations", "speed", "flourish", "starfield", "snow", "blossoms", "leaves", "fireflies"],
     },
     Entry {
         key: "replace_explorer",

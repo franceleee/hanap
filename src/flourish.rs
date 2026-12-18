@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use chrono::Datelike;
-use egui::{Color32, Context, LayerId, Order, Pos2, Stroke, Vec2};
+use egui::{Color32, Context, LayerId, Order, Pos2, Shape, Stroke, Vec2};
 
 use crate::models::FlourishMode;
 
@@ -30,6 +30,46 @@ struct Particle {
 pub struct SeasonalFlourish {
     particles: Vec<Particle>,
     last_time: f64,
+    /// [Claude] 1.0.19: where the Starfield looks (window widths/heights); Back, Forward and Up
+    /// move `sky_target`, and `sky_view` glides there.
+    sky_view: Vec2,
+    sky_target: Vec2,
+}
+
+/// [Claude] 1.0.19: which way a folder change looks across the Starfield sky.
+#[derive(Clone, Copy, Debug)]
+pub enum SkyTurn {
+    Back,
+    Forward,
+    Up,
+}
+
+/// How far one Back, Forward or Up turns the sky, as a share of the window.
+const SKY_STEP: f32 = 0.07;
+
+/// Outline of one petal or leaf: an almond with curved sides and tapered tips, a little fuller
+/// toward one end, its middle bowed slightly like a real leaf. `len` and `width` in points,
+/// `angle` in radians, `bend` -1..1 bows it, `flip` 0..1 narrows it as it turns over in the air.
+pub fn petal_outline(center: Pos2, len: f32, width: f32, angle: f32, bend: f32, flip: f32) -> Vec<Pos2> {
+    const SIDE: usize = 9;
+    let (sin, cos) = angle.sin_cos();
+    let half_len = len * 0.5;
+    let half_w = width * 0.5 * flip;
+    let place = |s: f32, side: f32| -> Pos2 {
+        let body = (1.0 - s * s).max(0.0);
+        let hw = half_w * body.powf(0.7) * (1.0 + 0.2 * s);
+        let mid = bend * half_w * 0.35 * body;
+        let local = Vec2::new(s * half_len, mid + side * hw);
+        center + Vec2::new(local.x * cos - local.y * sin, local.x * sin + local.y * cos)
+    };
+    let mut pts = Vec::with_capacity(SIDE * 2);
+    for k in 0..=SIDE {
+        pts.push(place(-1.0 + 2.0 * k as f32 / SIDE as f32, 1.0));
+    }
+    for k in (1..SIDE).rev() {
+        pts.push(place(-1.0 + 2.0 * k as f32 / SIDE as f32, -1.0));
+    }
+    pts
 }
 
 impl SeasonalFlourish {
@@ -57,7 +97,20 @@ impl SeasonalFlourish {
         Self {
             particles,
             last_time: 0.0,
+            sky_view: Vec2::ZERO,
+            sky_target: Vec2::ZERO,
         }
+    }
+
+    /// [Claude] 1.0.19: a folder change by Back, Forward or Up looks a little further across the
+    /// Starfield sky. Back looks left, Forward right (so Back then Forward shows the same sky
+    /// again), Up looks higher.
+    pub fn turn_sky(&mut self, turn: SkyTurn) {
+        self.sky_target += match turn {
+            SkyTurn::Back => Vec2::new(-SKY_STEP, 0.0),
+            SkyTurn::Forward => Vec2::new(SKY_STEP, 0.0),
+            SkyTurn::Up => Vec2::new(0.0, -SKY_STEP),
+        };
     }
 
     pub fn resolve_active_mode(mode: FlourishMode) -> FlourishMode {
@@ -102,6 +155,9 @@ impl SeasonalFlourish {
         ));
 
         let t = now as f32;
+        // The sky glides to where Back/Forward/Up turned it (about half a second).
+        self.sky_view += (self.sky_target - self.sky_view) * (1.0 - (-dt * 6.0).exp());
+        let sky = self.sky_view;
 
         for p in &mut self.particles {
             match mode {
@@ -153,11 +209,12 @@ impl SeasonalFlourish {
                         _ => Color32::from_rgba_unmultiplied(248, 165, 194, 120),
                     };
                     let angle = t * 1.5 + p.phase;
-                    let offset = Vec2::new(angle.cos() * p.size, angle.sin() * p.size * 0.6);
-                    painter.line_segment(
-                        [Pos2::new(px, py) - offset, Pos2::new(px, py) + offset],
-                        Stroke::new(p.size * 0.85, color),
-                    );
+                    let flip = 0.4 + 0.6 * (t * 0.9 + p.phase * 1.7).cos().abs();
+                    painter.add(Shape::convex_polygon(
+                        petal_outline(Pos2::new(px, py), p.size * 2.6, p.size * 1.3, angle, 0.6, flip),
+                        color,
+                        Stroke::NONE,
+                    ));
                 }
                 FlourishMode::Fireflies => {
                     let px = rect.left()
@@ -193,15 +250,19 @@ impl SeasonalFlourish {
                         _ => Color32::from_rgba_unmultiplied(238, 176, 54, 125),
                     };
                     let angle = (t * 1.8 + p.phase).sin() * 1.2;
-                    let offset = Vec2::new(angle.cos() * p.size * 1.4, angle.sin() * p.size);
-                    painter.line_segment(
-                        [Pos2::new(px, py) - offset, Pos2::new(px, py) + offset],
-                        Stroke::new(p.size * 0.9, color),
-                    );
+                    let flip = 0.4 + 0.6 * (t * 1.1 + p.phase * 1.3).cos().abs();
+                    painter.add(Shape::convex_polygon(
+                        petal_outline(Pos2::new(px, py), p.size * 3.0, p.size * 1.3, angle, -0.6, flip),
+                        color,
+                        Stroke::NONE,
+                    ));
                 }
                 FlourishMode::Starfield => {
-                    let px = rect.left() + p.x * w;
-                    let py = rect.top() + p.y * h;
+                    // Brighter (bigger) stars are nearer, so they move a little more when the sky
+                    // turns; the pattern itself shifts, like another part of the sky.
+                    let depth = 0.6 + p.size / 4.8 * 0.8;
+                    let px = rect.left() + (p.x - sky.x * depth).rem_euclid(1.0) * w;
+                    let py = rect.top() + (p.y - sky.y * depth).rem_euclid(1.0) * h;
                     let twinkle = 0.25 + 0.75 * ((t * 1.4 + p.phase).sin() * 0.5 + 0.5);
                     let alpha = (115.0 * twinkle) as u8;
                     let color = Color32::from_rgba_unmultiplied(215, 230, 255, alpha);
@@ -210,5 +271,91 @@ impl SeasonalFlourish {
                 FlourishMode::Auto | FlourishMode::Off => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn petal_has_tapered_tips_and_a_full_middle() {
+        let pts = petal_outline(Pos2::ZERO, 30.0, 12.0, 0.0, 0.0, 1.0);
+        assert_eq!(pts.len(), 18);
+        let xs: Vec<f32> = pts.iter().map(|p| p.x).collect();
+        let min_x = xs.iter().cloned().fold(f32::INFINITY, f32::min);
+        let max_x = xs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        assert!((max_x - min_x - 30.0).abs() < 0.01);
+        // Tips are points, the middle is about as wide as asked.
+        assert!(pts[0].y.abs() < 0.01 && pts[9].y.abs() < 0.01);
+        let widest = pts.iter().map(|p| p.y.abs()).fold(0.0, f32::max);
+        assert!(widest > 5.0 && widest < 7.5, "{widest}");
+    }
+
+    #[test]
+    fn petal_outline_stays_convex_when_bowed_and_turned() {
+        for &(bend, flip, angle) in &[(0.6, 1.0, 0.3), (-0.6, 0.4, 2.0), (0.6, 0.4, -1.1)] {
+            let pts = petal_outline(Pos2::new(5.0, 5.0), 30.0, 13.0, angle, bend, flip);
+            let n = pts.len();
+            let mut sign = 0.0f32;
+            for i in 0..n {
+                let a = pts[i];
+                let b = pts[(i + 1) % n];
+                let c = pts[(i + 2) % n];
+                let cross = (b - a).x * (c - b).y - (b - a).y * (c - b).x;
+                if cross.abs() > 1e-3 {
+                    if sign == 0.0 {
+                        sign = cross.signum();
+                    }
+                    assert_eq!(cross.signum(), sign, "bend {bend} flip {flip}: dent at {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn back_then_forward_shows_the_same_sky() {
+        let mut f = SeasonalFlourish::new();
+        f.turn_sky(SkyTurn::Back);
+        assert!(f.sky_target.x < 0.0 && f.sky_target.y == 0.0);
+        f.turn_sky(SkyTurn::Forward);
+        assert_eq!(f.sky_target, Vec2::ZERO);
+        f.turn_sky(SkyTurn::Up);
+        assert!(f.sky_target.y < 0.0 && f.sky_target.x == 0.0);
+    }
+
+    /// Draws petals large into a PNG to look at the shape. Run with HANAP_PETAL_PNG=<file>.
+    #[test]
+    #[ignore]
+    fn petal_picture() {
+        let Ok(out) = std::env::var("HANAP_PETAL_PNG") else { return };
+        let (w, h) = (640u32, 220u32);
+        let mut img = image::RgbaImage::from_pixel(w, h, image::Rgba([24, 28, 36, 255]));
+        let shapes = [
+            (Pos2::new(90.0, 110.0), 0.3, 0.6, 1.0, [255, 192, 213]),
+            (Pos2::new(240.0, 110.0), 1.9, 0.6, 0.5, [248, 165, 194]),
+            (Pos2::new(400.0, 110.0), -0.4, -0.6, 1.0, [228, 128, 42]),
+            (Pos2::new(550.0, 110.0), 1.2, -0.6, 0.7, [204, 72, 48]),
+        ];
+        for (c, angle, bend, flip, rgb) in shapes {
+            let pts = petal_outline(c, 140.0, 60.0, angle, bend, flip);
+            for y in 0..h {
+                for x in 0..w {
+                    let p = Pos2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let mut inside = false;
+                    let n = pts.len();
+                    for i in 0..n {
+                        let (a, b) = (pts[i], pts[(i + n - 1) % n]);
+                        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+                            inside = !inside;
+                        }
+                    }
+                    if inside {
+                        img.put_pixel(x, y, image::Rgba([rgb[0], rgb[1], rgb[2], 255]));
+                    }
+                }
+            }
+        }
+        img.save(out).unwrap();
     }
 }
