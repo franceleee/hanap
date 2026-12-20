@@ -255,7 +255,8 @@ impl HanapApp {
     }
 
     pub(super) fn ui_command_palette(&mut self, ctx: &Context) {
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        let text_menu_open = crate::ui_icons::any_text_menu_open(ctx);
+        if !text_menu_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.show_command_palette = false;
             return;
         }
@@ -281,9 +282,9 @@ impl HanapApp {
             self.command_palette_selected = filtered.len() - 1;
         }
 
-        let move_down = ctx.input(|i| i.key_pressed(egui::Key::ArrowDown));
-        let move_up = ctx.input(|i| i.key_pressed(egui::Key::ArrowUp));
-        let press_enter = ctx.input(|i| i.key_pressed(egui::Key::Enter));
+        let move_down = !text_menu_open && ctx.input(|i| i.key_pressed(egui::Key::ArrowDown));
+        let move_up = !text_menu_open && ctx.input(|i| i.key_pressed(egui::Key::ArrowUp));
+        let press_enter = !text_menu_open && ctx.input(|i| i.key_pressed(egui::Key::Enter));
         if move_down && !filtered.is_empty() {
             self.command_palette_selected = (self.command_palette_selected + 1) % filtered.len();
         } else if move_up && !filtered.is_empty() {

@@ -797,10 +797,14 @@ impl HanapApp {
         let card_resp = card_resp.on_hover_text(&rec.path);
         let mut cb_rect: Option<egui::Rect> = None;
 
+        let is_editing = self
+            .inline_rename
+            .as_ref()
+            .is_some_and(|(p, _)| p.eq_ignore_ascii_case(&rec.path));
         let anim_cfg = self.config.anim.clone();
         let anim_id = egui::Id::new(("card_anim", &rec.path));
         let hover_t = crate::anim::fade(ctx, anim_id.with("hv"), card_resp.hovered(), anim_cfg.hover_fade, &anim_cfg, 0.14);
-        let grow_t = if anim_cfg.on(anim_cfg.hover_grow) {
+        let grow_t = if !is_editing && anim_cfg.on(anim_cfg.hover_grow) {
             crate::anim::fade(ctx, anim_id.with("gr"), card_resp.hovered(), true, &anim_cfg, 0.16)
         } else {
             0.0
@@ -840,12 +844,12 @@ impl HanapApp {
             }
 
             let inner = card_rect.shrink(6.0);
-            let thumb_box = egui::Rect::from_min_size(
+            let base_thumb_box = egui::Rect::from_min_size(
                 inner.min,
                 Vec2::new(inner.width(), thumb_h),
             );
-            // Hover grow: the icon swells a little toward the card edge.
-            let thumb_box = thumb_box.expand(grow_t * thumb_h * 0.04);
+            // Hover grow: the icon swells a little toward the card edge without shifting the name below.
+            let thumb_box = base_thumb_box.expand(grow_t * thumb_h * 0.04);
 
             let preview_path = if rec.category == "video" {
                 if rec.thumb_path.is_none()
@@ -934,15 +938,17 @@ impl HanapApp {
                 );
             }
 
-            // Clean two-line wrapped filename (no extra clutter lines)
-            let name_top = thumb_box.bottom() + 4.0;
+            // Clean two-line wrapped filename anchored to base_thumb_box so hover-grow never jiggles rename.
+            let name_top = base_thumb_box.bottom() + 4.0;
+            let (name_h, _) = file_line_heights(ui);
+            let edit_h = (name_h + 4.0).max(22.0);
             let name_rect = egui::Rect::from_min_max(
                 egui::pos2(inner.left(), name_top),
                 egui::pos2(inner.right(), inner.bottom().max(name_top + 16.0)),
             );
             if !self.render_inline_rename_at(
                 ui,
-                egui::Rect::from_min_size(egui::pos2(inner.left(), name_top), Vec2::new(inner.width(), 22.0)),
+                egui::Rect::from_min_size(egui::pos2(inner.left(), name_top), Vec2::new(inner.width(), edit_h)),
                 &rec.path,
             ) {
                 let name_color = if is_cut {

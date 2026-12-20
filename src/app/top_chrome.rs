@@ -179,10 +179,13 @@ impl HanapApp {
                     }
                 }
 
-                if enter {
+                let menu_keeps = ui_icons::text_menu_keeps_focus(ui.ctx(), resp.id);
+                if enter && !menu_keeps {
                     typed_path_submit = Some(tab.address_input.clone());
                     tab.address_editing = false;
-                } else if esc || (resp.lost_focus() && !ui.ctx().is_pointer_over_area()) {
+                } else if (esc && !menu_keeps)
+                    || (!menu_keeps && resp.lost_focus() && !ui.ctx().is_pointer_over_area())
+                {
                     tab.address_editing = false;
                 }
             } else {

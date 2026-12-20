@@ -199,7 +199,10 @@ impl HanapApp {
             .show_ui(ui, |ui| {
                 let r = ui.add(egui::TextEdit::singleline(filter).hint_text("Type to filter").desired_width(240.0));
                 crate::ui_icons::text_menu(&r, filter);
-                if !r.has_focus() && filter.is_empty() {
+                if !r.has_focus()
+                    && filter.is_empty()
+                    && !crate::ui_icons::text_menu_keeps_focus(ui.ctx(), r.id)
+                {
                     r.request_focus();
                 }
                 ui.separator();
@@ -393,7 +396,7 @@ fn hex_box(ui: &mut egui::Ui, key: &str, slot: &mut Color32) -> bool {
             }
         }
     }
-    if r.has_focus() {
+    if r.has_focus() || crate::ui_icons::text_menu_keeps_focus(ui.ctx(), r.id) {
         ui.data_mut(|d| d.insert_temp(id, buf));
     } else {
         ui.data_mut(|d| d.remove::<String>(id));

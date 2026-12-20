@@ -562,91 +562,354 @@ pub fn text_menu_multiline(resp: &Response, text: &mut String) -> bool {
     text_menu_impl(resp, text, true)
 }
 
+#[derive(Clone)]
+struct TextMenuState {
+    owner: egui::Id,
+    pos: Pos2,
+    rect: egui::Rect,
+    clip_seq: Option<u32>,
+    clip_text: Option<String>,
+    opened_pass: u64,
+    last_drawn_pass: u64,
+}
+
+fn text_menu_state_key() -> egui::Id {
+    egui::Id::new("hanap_text_menu_state")
+}
+
+fn text_menu_rpress_key() -> egui::Id {
+    egui::Id::new("hanap_text_menu_rpress")
+}
+
+fn text_menu_kept_key() -> egui::Id {
+    egui::Id::new("hanap_text_menu_kept")
+}
+
+#[cfg(test)]
+fn test_clip_key() -> egui::Id {
+    egui::Id::new("hanap_test_clip_override")
+}
+
+/// Test-only clipboard override scoped to one egui::Context so headless tests never touch
+/// the user's Windows clipboard.
+#[cfg(test)]
+pub fn set_test_clipboard(ctx: &egui::Context, text: Option<&str>) {
+    ctx.data_mut(|d| match text {
+        Some(t) => d.insert_temp(test_clip_key(), Some(t.to_string())),
+        None => d.insert_temp(test_clip_key(), Option::<String>::None),
+    });
+}
+
+fn read_clipboard_text(ctx: &egui::Context, state: &mut TextMenuState) -> Option<String> {
+    #[cfg(test)]
+    if let Some(ov) = ctx.data(|d| d.get_temp::<Option<String>>(test_clip_key())) {
+        return ov;
+    }
+    let _ = ctx;
+    let cur_seq = crate::win_fs::clipboard_sequence();
+    if state.clip_seq.is_none() || state.clip_seq != Some(cur_seq) {
+        state.clip_seq = Some(cur_seq);
+        state.clip_text = arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok());
+    }
+    state.clip_text.clone()
+}
+
+/// True while `id`'s right-click text menu is open, being right-pressed, or just closed
+/// by a menu action / Escape / clicking back into `id` on this frame.
+pub fn text_menu_keeps_focus(ctx: &egui::Context, id: egui::Id) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    if let Some(st) = ctx.data(|d| d.get_temp::<TextMenuState>(text_menu_state_key())) {
+        if st.owner == id && pass <= st.last_drawn_pass.saturating_add(1) {
+            return true;
+        }
+    }
+    if ctx.data(|d| d.get_temp::<egui::Id>(text_menu_rpress_key())) == Some(id) {
+        return true;
+    }
+    if let Some((kept_id, kept_pass)) = ctx.data(|d| d.get_temp::<(egui::Id, u64)>(text_menu_kept_key())) {
+        if kept_id == id && kept_pass == pass {
+            return true;
+        }
+    }
+    false
+}
+
+/// True while any text box right-click menu is open or just handled Escape this frame.
+pub fn any_text_menu_open(ctx: &egui::Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    if let Some(st) = ctx.data(|d| d.get_temp::<TextMenuState>(text_menu_state_key())) {
+        if pass <= st.last_drawn_pass.saturating_add(1) {
+            return true;
+        }
+    }
+    if let Some((_, kept_pass)) = ctx.data(|d| d.get_temp::<(egui::Id, u64)>(text_menu_kept_key())) {
+        if kept_pass == pass {
+            return true;
+        }
+    }
+    false
+}
+
 fn text_menu_impl(resp: &Response, text: &mut String, multiline: bool) -> bool {
     let id = resp.id;
-    let mut changed = false;
-    let ctx0 = resp.ctx.clone();
-    let open_now = resp.context_menu_opened();
-    // A right-click moves the text cursor before the menu opens, so remember the
-    // selection from the frames before the click and use that inside the menu.
+    let ctx = resp.ctx.clone();
+    let pass = ctx.cumulative_pass_nr();
     let sel_id = id.with("menu_sel");
-    let right = ctx0.input(|i| i.pointer.secondary_down() || i.pointer.secondary_pressed());
-    if !open_now && !right {
-        if let Some(r) = egui::TextEdit::load_state(&ctx0, id).and_then(|s| s.cursor.char_range()) {
+    let mut changed = false;
+
+    let mut active: Option<TextMenuState> = ctx.data(|d| d.get_temp(text_menu_state_key()));
+    if active
+        .as_ref()
+        .is_some_and(|s| pass > s.last_drawn_pass.saturating_add(1))
+    {
+        active = None;
+        ctx.data_mut(|d| d.remove::<TextMenuState>(text_menu_state_key()));
+    }
+    let mut open_for_me = active.as_ref().is_some_and(|s| s.owner == id);
+    let mut rpress_for_me =
+        ctx.data(|d| d.get_temp::<egui::Id>(text_menu_rpress_key())) == Some(id);
+
+    let (sec_pressed, sec_down, sec_released, any_pressed, interact_pos, latest_pos, esc_pressed) =
+        ctx.input(|i| {
+            (
+                i.pointer.secondary_pressed(),
+                i.pointer.secondary_down(),
+                i.pointer.secondary_released(),
+                i.pointer.any_pressed(),
+                i.pointer.interact_pos(),
+                i.pointer.latest_pos(),
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+    let sec_clicked = resp.secondary_clicked();
+    let ptr_pos = interact_pos.or(latest_pos);
+    let in_box = ptr_pos.is_some_and(|p| resp.interact_rect.contains(p));
+    let any_right = sec_pressed || sec_down || sec_released || sec_clicked || rpress_for_me;
+
+    // Remember the cursor/selection on ordinary frames before right-click touches it.
+    if !open_for_me && !any_right {
+        if let Some(r) = egui::TextEdit::load_state(&ctx, id).and_then(|s| s.cursor.char_range()) {
             let x = r.primary.index;
             let y = r.secondary.index;
-            ctx0.data_mut(|d| d.insert_temp(sel_id, (x.min(y), x.max(y))));
+            ctx.data_mut(|d| d.insert_temp(sel_id, (x.min(y), x.max(y))));
         }
     }
-    // When the menu closes without another box taking focus, give focus back.
-    let was_id = id.with("menu_was_open");
-    let was_open: bool = ctx0.data(|d| d.get_temp(was_id)).unwrap_or(false);
-    if was_open && !open_now && ctx0.memory(|m| m.focused().is_none()) {
-        ctx0.memory_mut(|m| m.request_focus(id));
-    }
-    ctx0.data_mut(|d| d.insert_temp(was_id, open_now));
 
-    resp.context_menu(|ui| {
-        let ctx = ui.ctx().clone();
+    let set_cursor = |from: usize, to: usize, focus: bool| {
+        if let Some(mut s) = egui::TextEdit::load_state(&ctx, id) {
+            s.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(from),
+                egui::text::CCursor::new(to),
+            )));
+            s.store(&ctx, id);
+        }
+        if focus {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+    };
+
+    let restore_saved_cursor = |text_len: usize| {
+        if let Some((x, y)) = ctx.data(|d| d.get_temp::<(usize, usize)>(sel_id)) {
+            set_cursor(x.min(text_len), y.min(text_len), true);
+        }
+    };
+
+    // Escape closes only this menu and hands focus back to the text box.
+    if open_for_me && esc_pressed {
+        ctx.data_mut(|d| {
+            d.remove::<TextMenuState>(text_menu_state_key());
+            d.insert_temp(text_menu_kept_key(), (id, pass));
+        });
+        ctx.memory_mut(|m| m.request_focus(id));
+        ctx.request_repaint();
+        return false;
+    }
+
+    // Pressing outside an already-open menu closes it.
+    if let Some(ref st) = active {
+        if st.owner == id && pass > st.opened_pass && any_pressed {
+            let inside_menu = ptr_pos.is_some_and(|p| st.rect.width() > 0.0 && st.rect.contains(p));
+            if !inside_menu {
+                ctx.data_mut(|d| d.remove::<TextMenuState>(text_menu_state_key()));
+                active = None;
+                open_for_me = false;
+                if in_box {
+                    ctx.data_mut(|d| d.insert_temp(text_menu_kept_key(), (id, pass)));
+                    ctx.memory_mut(|m| m.request_focus(id));
+                }
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    // Right-button press on this text box: capture it and preserve the selection so egui's
+    // TextEdit cannot collapse or right-drag-select over it.
+    if sec_pressed && resp.hovered() {
+        rpress_for_me = true;
+        ctx.data_mut(|d| d.insert_temp(text_menu_rpress_key(), id));
         let n = text.chars().count();
-        let (a, b) = ctx
-            .data(|d| d.get_temp::<(usize, usize)>(sel_id))
-            .map(|(x, y)| (x.min(n), y.min(n)))
-            .unwrap_or((n, n));
-        let has_sel = b > a;
-        let byte = |s: &str, ci: usize| s.char_indices().nth(ci).map(|(i, _)| i).unwrap_or(s.len());
-        let (ba, bb) = (byte(text, a), byte(text, b));
-        let set_cursor = |from: usize, to: usize| {
-            if let Some(mut s) = egui::TextEdit::load_state(&ctx, id) {
-                s.cursor.set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(from),
-                    egui::text::CCursor::new(to),
-                )));
-                s.store(&ctx, id);
+        if ctx.memory(|m| m.had_focus_last_frame(id))
+            || ctx.data(|d| d.get_temp::<(usize, usize)>(sel_id)).is_some() && resp.has_focus()
+        {
+            restore_saved_cursor(n);
+        } else {
+            // Unfocused text box: keep the cursor where the user right-clicked.
+            if let Some(r) = egui::TextEdit::load_state(&ctx, id).and_then(|s| s.cursor.char_range()) {
+                let x = r.primary.index;
+                let y = r.secondary.index;
+                ctx.data_mut(|d| d.insert_temp(sel_id, (x.min(y), x.max(y))));
             }
             ctx.memory_mut(|m| m.request_focus(id));
-        };
+        }
+    } else if rpress_for_me && sec_down {
+        // Keep selection intact while right button is held, even if the mouse drifts.
+        restore_saved_cursor(text.chars().count());
+    }
 
-        if ui.add_enabled(has_sel, egui::Button::new("Cut")).clicked() {
-            ctx.copy_text(text[ba..bb].to_string());
-            text.replace_range(ba..bb, "");
-            changed = true;
-            set_cursor(a, a);
-            ui.close_menu();
-        }
-        if ui.add_enabled(has_sel || !text.is_empty(), egui::Button::new("Copy")).clicked() {
-            let t = if has_sel { text[ba..bb].to_string() } else { text.clone() };
-            ctx.copy_text(t);
-            set_cursor(a, b);
-            ui.close_menu();
-        }
-        let clip = arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok());
-        if ui.add_enabled(clip.as_ref().map_or(false, |c| !c.is_empty()), egui::Button::new("Paste")).clicked() {
-            if let Some(c) = clip {
-                let c = if multiline {
-                    c.replace("\r\n", "\n")
-                } else {
-                    // One-line boxes: drop trailing line breaks, turn inner ones into spaces.
-                    c.trim_end_matches(['\r', '\n']).replace("\r\n", " ").replace(['\r', '\n'], " ")
-                };
-                text.replace_range(ba..bb, &c);
-                changed = true;
-                let end = a + c.chars().count();
-                set_cursor(end, end);
-            }
-            ui.close_menu();
-        }
-        ui.separator();
-        if ui.add_enabled(!text.is_empty(), egui::Button::new("Select all")).clicked() {
-            set_cursor(0, n);
-            ui.close_menu();
-        }
-        if ui.add_enabled(!text.is_empty(), egui::Button::new("Clear")).clicked() {
-            text.clear();
-            changed = true;
-            set_cursor(0, 0);
-            ui.close_menu();
-        }
-    });
+    // Open on right-button release inside the box (tolerates mouse drift and slow clicks),
+    // or on egui's own secondary_clicked (e.g. touch long-press).
+    if (rpress_for_me && sec_released && in_box) || (resp.hovered() && sec_clicked) {
+        ctx.data_mut(|d| d.remove::<egui::Id>(text_menu_rpress_key()));
+        rpress_for_me = false;
+        let open_pos = ptr_pos.unwrap_or_else(|| resp.interact_rect.center());
+        let st = TextMenuState {
+            owner: id,
+            pos: open_pos,
+            rect: egui::Rect::from_min_size(open_pos, Vec2::ZERO),
+            clip_seq: None,
+            clip_text: None,
+            opened_pass: pass,
+            last_drawn_pass: pass,
+        };
+        restore_saved_cursor(text.chars().count());
+        ctx.data_mut(|d| d.insert_temp(text_menu_state_key(), st.clone()));
+        active = Some(st);
+        open_for_me = true;
+        ctx.request_repaint();
+    } else if rpress_for_me && (sec_released || (!sec_down && !sec_pressed)) {
+        ctx.data_mut(|d| d.remove::<egui::Id>(text_menu_rpress_key()));
+        rpress_for_me = false;
+    }
+    let _ = rpress_for_me;
+
+    if !open_for_me {
+        return false;
+    }
+
+    let Some(mut st) = active else {
+        return false;
+    };
+    st.last_drawn_pass = pass;
+
+    let clip = read_clipboard_text(&ctx, &mut st);
+    let mut close_after_action = false;
+
+    let area_resp = egui::Area::new(egui::Id::new("hanap_text_context_menu"))
+        .kind(egui::UiKind::Menu)
+        .order(egui::Order::Foreground)
+        .fixed_pos(st.pos)
+        .constrain(true)
+        .default_width(132.0)
+        .sense(Sense::hover())
+        .show(&ctx, |ui| {
+            let v = &mut ui.style_mut().visuals;
+            v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            v.widgets.inactive.bg_stroke = Stroke::NONE;
+            v.widgets.active.bg_stroke = Stroke::NONE;
+            v.widgets.hovered.bg_stroke = Stroke::NONE;
+
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                    let n = text.chars().count();
+                    let (a, b) = ctx
+                        .data(|d| d.get_temp::<(usize, usize)>(sel_id))
+                        .map(|(x, y)| (x.min(n), y.min(n)))
+                        .unwrap_or((n, n));
+                    let has_sel = b > a;
+                    let byte = |s: &str, ci: usize| {
+                        s.char_indices().nth(ci).map(|(i, _)| i).unwrap_or(s.len())
+                    };
+                    let (ba, bb) = (byte(text, a), byte(text, b));
+
+                    if ui.add_enabled(has_sel, egui::Button::new("Cut")).clicked() {
+                        ctx.copy_text(text[ba..bb].to_string());
+                        text.replace_range(ba..bb, "");
+                        changed = true;
+                        set_cursor(a, a, true);
+                        ctx.data_mut(|d| d.insert_temp(sel_id, (a, a)));
+                        close_after_action = true;
+                    }
+                    if ui
+                        .add_enabled(has_sel || !text.is_empty(), egui::Button::new("Copy"))
+                        .clicked()
+                    {
+                        let t = if has_sel {
+                            text[ba..bb].to_string()
+                        } else {
+                            text.clone()
+                        };
+                        ctx.copy_text(t);
+                        set_cursor(a, b, true);
+                        close_after_action = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            clip.as_ref().map_or(false, |c| !c.is_empty()),
+                            egui::Button::new("Paste"),
+                        )
+                        .clicked()
+                    {
+                        if let Some(c) = clip {
+                            let c = if multiline {
+                                c.replace("\r\n", "\n")
+                            } else {
+                                // One-line boxes: drop trailing line breaks, turn inner ones into spaces.
+                                c.trim_end_matches(['\r', '\n'])
+                                    .replace("\r\n", " ")
+                                    .replace(['\r', '\n'], " ")
+                            };
+                            text.replace_range(ba..bb, &c);
+                            changed = true;
+                            let end = a + c.chars().count();
+                            set_cursor(end, end, true);
+                            ctx.data_mut(|d| d.insert_temp(sel_id, (end, end)));
+                        }
+                        close_after_action = true;
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(!text.is_empty(), egui::Button::new("Select all"))
+                        .clicked()
+                    {
+                        set_cursor(0, n, true);
+                        ctx.data_mut(|d| d.insert_temp(sel_id, (0, n)));
+                        close_after_action = true;
+                    }
+                    if ui
+                        .add_enabled(!text.is_empty(), egui::Button::new("Clear"))
+                        .clicked()
+                    {
+                        text.clear();
+                        changed = true;
+                        set_cursor(0, 0, true);
+                        ctx.data_mut(|d| d.insert_temp(sel_id, (0, 0)));
+                        close_after_action = true;
+                    }
+                });
+            });
+        });
+
+    ctx.move_to_top(area_resp.response.layer_id);
+
+    if close_after_action {
+        ctx.data_mut(|d| {
+            d.remove::<TextMenuState>(text_menu_state_key());
+            d.insert_temp(text_menu_kept_key(), (id, pass));
+        });
+        ctx.request_repaint();
+    } else {
+        st.rect = area_resp.response.rect;
+        ctx.data_mut(|d| d.insert_temp(text_menu_state_key(), st));
+    }
     changed
 }

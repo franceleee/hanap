@@ -78,6 +78,8 @@ mod bench;
 mod hit_probe;
 #[cfg(test)]
 mod appearance_probe;
+#[cfg(test)]
+mod rename_probe;
 mod loader;
 mod perf;
 use live_search::*;

@@ -164,13 +164,12 @@ impl HanapApp {
             return false;
         };
         let just_focused = self.inline_rename_focus;
-        let te_id = ui.make_persistent_id(("inline_rename_te", &old_path));
+        let te_id = egui::Id::new(("inline_rename_te", &old_path));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         let output = egui::TextEdit::singleline(&mut buf)
             .id(te_id)
             .desired_width(rect.width().max(40.0))
             .show(&mut child);
-        crate::ui_icons::text_menu(&output.response, &mut buf);
         if just_focused {
             output.response.request_focus();
             let stem_chars = Path::new(&old_path)
@@ -187,13 +186,15 @@ impl HanapApp {
             state.store(ui.ctx(), te_id);
             self.inline_rename_focus = false;
         }
+        crate::ui_icons::text_menu(&output.response, &mut buf);
+        let menu_keeps = crate::ui_icons::text_menu_keeps_focus(ui.ctx(), te_id);
         let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
         let esc_pressed = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        if esc_pressed {
+        if esc_pressed && !menu_keeps {
             return true;
         }
-        if enter_pressed
-            || (!just_focused && output.response.lost_focus() && !output.response.context_menu_opened())
+        if (enter_pressed && !menu_keeps)
+            || (!just_focused && !output.response.has_focus() && !menu_keeps)
         {
             self.commit_inline_rename(&old_path, &buf, true);
             return true;
