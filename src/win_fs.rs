@@ -71,6 +71,8 @@ pub struct DriveInfo {
     pub is_ready: bool,
     /// USB sticks and disks, memory cards, discs and mounted disk images.
     pub can_eject: bool,
+    /// The drive is there but empty: ejected and still plugged in, or a slot without a card.
+    pub no_media: bool,
 }
 
 impl DriveInfo {
@@ -84,6 +86,15 @@ impl DriveInfo {
             name.to_string()
         } else {
             format!("{} ({})", name, self.letter)
+        }
+    }
+
+    /// Shown instead of the free space when there is nothing to read.
+    pub fn empty_text(&self) -> &'static str {
+        match (self.no_media, self.kind) {
+            (true, DriveKind::Optical) => "No disc inside",
+            (true, _) => "Empty or ejected. Safe to unplug.",
+            _ => "Drive not ready",
         }
     }
 
@@ -163,6 +174,7 @@ pub fn list_system_drives() -> Vec<DriveInfo> {
             free_bytes: 0,
             is_ready: true,
             can_eject: false,
+            no_media: false,
         }]
     }
 }
@@ -178,10 +190,26 @@ fn wide_buf_to_string(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..end])
 }
 
-/// Asks how a disk is connected: USB, FireWire, memory card or a mounted disk image can be
-/// ejected, a disk inside the PC cannot. Needs no admin rights.
+#[cfg(windows)]
+pub fn is_optical(letter: char) -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDriveTypeW(root: *const u16) -> u32;
+    }
+    const DRIVE_CDROM: u32 = 5;
+    unsafe { GetDriveTypeW(to_wide_null(&format!(r"{}:\", letter)).as_ptr()) == DRIVE_CDROM }
+}
+
+/// USB, FireWire, memory card or a mounted disk image can be ejected, a disk inside the PC cannot.
 #[cfg(windows)]
 fn is_external_disk(letter: char) -> bool {
+    const EXTERNAL: [u32; 5] = [4, 7, 12, 13, 15];
+    disk_bus(letter).is_some_and(|bus| EXTERNAL.contains(&bus))
+}
+
+/// Asks how a disk is connected (Windows' STORAGE_BUS_TYPE numbers). Needs no admin rights.
+#[cfg(windows)]
+pub fn disk_bus(letter: char) -> Option<u32> {
     use std::ffi::c_void;
     #[link(name = "kernel32")]
     extern "system" {
@@ -200,15 +228,13 @@ fn is_external_disk(letter: char) -> bool {
     const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
     // STORAGE_DEVICE_DESCRIPTOR: the kind of connection is the 8th 32-bit number.
     const BUS_TYPE: usize = 7;
-    const USB: u32 = 7;
-    const EXTERNAL: [u32; 5] = [4, USB, 12, 13, 15];
     let path = to_wide_null(&format!(r"\\.\{}:", letter));
     unsafe {
         let device = CreateFileW(
             path.as_ptr(), 0, SHARE_READ_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut(),
         );
         if device as isize == -1 {
-            return false;
+            return None;
         }
         let query = [0u32; 3];
         let mut answer = [0u32; 256];
@@ -224,7 +250,7 @@ fn is_external_disk(letter: char) -> bool {
             std::ptr::null_mut(),
         );
         CloseHandle(device);
-        ok != 0 && got as usize > BUS_TYPE * 4 && EXTERNAL.contains(&answer[BUS_TYPE])
+        (ok != 0 && got as usize > BUS_TYPE * 4).then_some(answer[BUS_TYPE])
     }
 }
 
@@ -308,6 +334,7 @@ fn list_system_drives_windows() -> Vec<DriveInfo> {
             let space_ok =
                 GetDiskFreeSpaceExW(root_w.as_ptr(), &mut avail, &mut total, &mut free) != 0;
 
+            let is_ready = vol_ok || space_ok;
             drives.push(DriveInfo {
                 root_path,
                 letter,
@@ -315,9 +342,12 @@ fn list_system_drives_windows() -> Vec<DriveInfo> {
                 kind,
                 total_bytes: if space_ok { total } else { 0 },
                 free_bytes: if space_ok { avail } else { 0 },
-                is_ready: vol_ok || space_ok,
+                is_ready,
                 can_eject: matches!(kind, DriveKind::Removable | DriveKind::Optical)
                     || (kind == DriveKind::Fixed && is_external_disk(ch)),
+                no_media: !is_ready
+                    && matches!(kind, DriveKind::Removable | DriveKind::Optical)
+                    && crate::eject::has_no_media(ch),
             });
         }
 

@@ -121,6 +121,10 @@ pub enum Items {
 #[derive(Debug, Clone)]
 pub enum DriveAction {
     Eject,
+    /// Cuts off programs that still have files open on it.
+    EjectAnyway,
+    /// Windows' own Eject, for what Hanap's cannot do.
+    EjectWithWindows,
     Disconnect,
     Copy,
     CreateShortcut,
@@ -470,7 +474,7 @@ unsafe fn handle(
         Request::List { id, target, have, extended } => {
             *listed = None;
             let mut icons = Icons::new();
-            match list_items(hwnd, &target, have, extended, Some(&shell.ctx), &mut icons) {
+            match list_all_items(hwnd, &target, have, extended, Some(&shell.ctx), &mut icons) {
                 Ok((menu, popup, items)) => {
                     let shown = all_names(&items);
                     *listed = Some(Listed { id, menu, popup, target, have, icons, shown, looks_left: LOOKS });
@@ -492,6 +496,30 @@ unsafe fn handle(
         },
         Request::Drive { root, action } => drive_action(hwnd, &root, action, &shell.events),
     }
+}
+
+/// [Claude] 1.0.24: Windows leaves out a program's item when that program is slow to start (seen
+/// with MediaInfo on a busy PC). By then it has started, so a slow answer is asked for again.
+unsafe fn list_all_items(
+    hwnd: HWND,
+    target: &Target,
+    have: Have,
+    extended: bool,
+    ctx: Option<&egui::Context>,
+    icons: &mut Icons,
+) -> Result<(IContextMenu, HMENU, Vec<MenuItem>), String> {
+    const SLOW: Duration = Duration::from_millis(500);
+    let started = Instant::now();
+    let mut best = list_items(hwnd, target, have, extended, ctx, icons)?;
+    let mut took = started.elapsed();
+    while took > SLOW && started.elapsed() < STUCK / 3 {
+        let asked = Instant::now();
+        let Ok(next) = list_items(hwnd, target, have, extended, ctx, icons) else { break };
+        took = asked.elapsed();
+        let old = if next.2.len() >= best.2.len() { std::mem::replace(&mut best, next) } else { next };
+        let _ = DestroyMenu(old.1);
+    }
+    Ok(best)
 }
 
 /// Builds the Windows menu without showing it and reads its items.
@@ -691,12 +719,27 @@ unsafe fn run_item(
             if crate::win_fs::is_drive_root(root) {
                 match verb_of(menu, id).to_ascii_lowercase().as_str() {
                     "format" => return start_format(root, events),
+                    "eject" if crate::eject::handles(root) => {
+                        start_eject(root, false, events);
+                        return Ok(());
+                    }
                     "eject" => crate::drive_release::ask_all_windows(root, EJECT_HOLD),
                     _ => {}
                 }
             }
         }
     }
+    run_verb(hwnd, menu, id, target, point, events)
+}
+
+unsafe fn run_verb(
+    hwnd: HWND,
+    menu: &IContextMenu,
+    id: u32,
+    target: &Target,
+    point: POINT,
+    events: &Sender<BgEvent>,
+) -> Result<(), String> {
     let before = GetClipboardSequenceNumber();
     // A command number is passed in place of the verb text.
     let verb = PCSTR((id - FIRST_ID) as usize as *const u8);
@@ -714,6 +757,10 @@ const EJECT_HOLD: Duration = Duration::from_secs(20);
 const FORMAT_HOLD: Duration = Duration::from_secs(6 * 3600);
 
 unsafe fn drive_action(hwnd: HWND, root: &str, action: DriveAction, events: &Sender<BgEvent>) -> Result<(), String> {
+    if matches!(action, DriveAction::Eject | DriveAction::EjectAnyway) && crate::eject::handles(root) {
+        start_eject(root, matches!(action, DriveAction::EjectAnyway), events);
+        return Ok(());
+    }
     let _ = SetForegroundWindow(hwnd);
     let verb = match action {
         DriveAction::Format => return start_format(root, events),
@@ -722,7 +769,7 @@ unsafe fn drive_action(hwnd: HWND, root: &str, action: DriveAction, events: &Sen
             let _ = events.send(BgEvent::DrivesChanged);
             return Ok(());
         }
-        DriveAction::Eject => "eject",
+        DriveAction::Eject | DriveAction::EjectAnyway | DriveAction::EjectWithWindows => "eject",
         DriveAction::Disconnect => "disconnect",
         DriveAction::Copy => "copy",
         DriveAction::CreateShortcut => "link",
@@ -740,7 +787,10 @@ unsafe fn drive_action(hwnd: HWND, root: &str, action: DriveAction, events: &Sen
         (_, Some(id)) => {
             let mut point = POINT::default();
             let _ = GetCursorPos(&mut point);
-            run_item(hwnd, &menu, id, &target, point, events)
+            if verb == "eject" {
+                crate::drive_release::ask_all_windows(root, EJECT_HOLD);
+            }
+            run_verb(hwnd, &menu, id, &target, point, events)
         }
     };
     let _ = DestroyMenu(popup);
@@ -757,6 +807,32 @@ unsafe fn rename_drive(hwnd: HWND, root: &str, name: &str) -> Result<(), String>
     // In its folder, the text a person edits.
     let kind = SHGDNF(SHGDN_INFOLDER.0 | SHGDN_FOREDITING.0);
     folder.SetNameOf(hwnd, child, PCWSTR(name_w.as_ptr()), kind, None).map_err(fail)
+}
+
+/// Hanap's own Eject (eject.rs), on its own thread because it can keep trying for some seconds.
+fn start_eject(root: &str, force: bool, events: &Sender<BgEvent>) {
+    static UNDER_WAY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let under_way = || UNDER_WAY.lock().unwrap_or_else(|e| e.into_inner());
+    if under_way().iter().any(|r| r == root) {
+        return;
+    }
+    under_way().push(root.to_string());
+    let (root, events) = (root.to_string(), events.clone());
+    std::thread::spawn(move || {
+        crate::drive_release::ask_all_windows(&root, EJECT_HOLD);
+        let result = crate::eject::eject(&root, force);
+        UNDER_WAY.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| *r != root);
+        let event = match result {
+            Ok(()) => BgEvent::EjectDone { root: root.clone(), in_use: None },
+            Err(crate::eject::EjectError::Busy(programs)) => {
+                crate::drive_release::ask_all_windows(&root, Duration::ZERO);
+                BgEvent::EjectDone { root: root.clone(), in_use: Some(programs) }
+            }
+            Err(crate::eject::EjectError::UseWindows) => BgEvent::EjectWithWindows(root.clone()),
+        };
+        let _ = events.send(event);
+        let _ = events.send(BgEvent::DrivesChanged);
+    });
 }
 
 /// Opens Windows' Format window on its own thread, so it does not block other menus. Nothing is
@@ -1004,7 +1080,7 @@ mod tests {
                 }
                 for (target, have) in wanted {
                     let started = Instant::now();
-                    let (_menu, popup, items) = list_items(hwnd, &target, have, false, None, &mut Icons::new()).unwrap();
+                    let (_menu, popup, items) = list_all_items(hwnd, &target, have, false, None, &mut Icons::new()).unwrap();
                     println!("{:?} {:?}: {} ms", have, target, started.elapsed().as_millis());
                     show(&items, 0);
                     let _ = DestroyMenu(popup);

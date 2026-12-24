@@ -84,6 +84,10 @@ impl HanapApp {
                                 ui.label(RichText::new("Capacity:").strong());
                                 ui.label(format_bytes(drv.total_bytes as i64));
                                 ui.end_row();
+                            } else {
+                                ui.label(RichText::new("State:").strong());
+                                ui.label(drv.empty_text());
+                                ui.end_row();
                             }
                         });
                     ui.add_space(10.0);

@@ -1,4 +1,4 @@
-# Hanap 1.0.23 Guide
+# Hanap 1.0.24 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -74,7 +74,9 @@ Right-click a drive anywhere it is shown to eject, format, rename, copy, paste, 
 
 The same menu opens on a drive in This PC, the folder tree, Quick Access, the address bar, the Preview and Drives & Settings. Beside it are the Windows items for that drive, such as BitLocker. In the drive list of the address bar and in the Command Palette, right-click opens the Windows menu of the drive instead.
 
-Eject works for USB sticks and disks, memory cards, discs and mounted disk images, and is dimmed for disks inside the PC. A network drive shows Disconnect in its place. Before ejecting, every open Hanap window lets go of the drive. If Windows still says it is in use, another program has a file open on it.
+Eject works for USB sticks and disks, memory cards, discs and mounted disk images, and is dimmed for disks inside the PC. A network drive shows Disconnect in its place. Before ejecting, every open Hanap window lets go of the drive.
+
+For USB drives and memory cards Hanap has its own Eject. Windows' Eject often says a drive is in use when nothing is; Hanap asks the background programs of Windows (Explorer, Windows Search, Defender) to let go, keeps trying for a few seconds, and cuts them off if they are the only ones left. When another program has a file open, or Explorer is still copying, Hanap names it and lets you choose Eject Anyway or Cancel. Eject Anyway is fine when you are done with the drive; only a file still being saved at that moment could be lost. The status line says when it is safe to unplug. If a drive stays in the list after that, it shows as empty and safe to unplug.
 
 Format opens Windows' own Format window; nothing is erased until you press Start there. It is dimmed for the drive Windows runs from.
 
@@ -82,7 +84,7 @@ Rename (F2 on a selected drive in This PC) changes the drive's name; Windows may
 
 Drives you plug in or remove show up by themselves. A tab on a drive that is gone goes to This PC, unless the drive is set up in Drives & Settings: then its saved list of files stays open.
 
-*Also searched as: eject usb, remove usb, format drive, rename drive, safely remove, disconnect drive, drive right click*
+*Also searched as: eject usb, remove usb, format drive, rename drive, safely remove, disconnect drive, drive right click, drive in use, safe to unplug, eject anyway*
 
 ### Tabs
 
@@ -295,7 +297,7 @@ The data folder holds the database and thumbnail cache; keep it off C:. Archive 
 
 Drives & Settings, Appearance: pick a colour scheme or follow Windows, change any colour, and choose the font and size for the interface, the file list and SQL. Changes show at once in every Hanap window.
 
-Colours: Follow Windows uses Windows' light or dark app mode and your accent colour, and follows a change made in Windows Settings within a few seconds. The presets are Slate (Hanap's original), Midnight, Graphite, Light, Paper and High contrast. Open Edit colours to change any of the 18 colours by clicking it or typing its #rrggbb code; that switches to Custom, starting from the colours on screen. Custom is kept when you pick a preset, so you can switch back to it.
+Colours: Follow Windows uses Windows' light or dark app mode and your accent colour, and follows a change made in Windows Settings within a few seconds. The presets are Slate (Hanap's own, with a mint accent), Midnight, Graphite, Light, Paper and High contrast. Open Edit colours to change any of the 19 colours by clicking it or typing its #rrggbb code; that switches to Custom, starting from the colours on screen. Custom is kept when you pick a preset, so you can switch back to it.
 
 Fonts: three settings, each any font installed in Windows. Interface is menus, buttons, panels, tabs and dialogs. File list is file and folder names and the columns beside them in every view (Same as interface, or its own size). SQL and code is the SQL Playground. In the font lists every name is written in its own font, so you see each one before picking it; a symbol font (Wingdings and the like) shows its name in the normal font with a sample of its pictures beside it. Type in a font list to filter it. Headings use the font's bold face when it has one. A font that is uninstalled later falls back to the default and says so. Characters a font does not have (symbols, other alphabets) come from Segoe UI.
 
@@ -313,7 +315,7 @@ Hover fade, icon grow, metal sheen (off by default), selection glow, click rippl
 
 Every effect is drawn directly and only runs while it is moving, so Hanap uses no extra CPU when you are not touching it. Turn off the master switch and nothing animates. Speed: Slow, Normal or Fast. Each effect also has its own switch.
 
-Seasonal flourish (Drives & Settings): falling snow, petals, fireflies, leaves or a starfield drawn over the window, or Off. Blossoms and autumn leaves fall as petal- and leaf-shaped pieces that turn over as they drift. With Starfield, every Back, Forward and Up looks at a slightly different part of the sky: Back looks left, Forward right, Up higher, so Back then Forward shows the same stars again.
+Seasonal flourish (Drives & Settings): falling snow, petals, fireflies, leaves or a starfield drawn over the window, or Off. Snow falls as soft, round bits of fluff. Blossoms and autumn leaves fall as petal- and leaf-shaped pieces that turn over as they drift. With Starfield, every Back, Forward and Up looks at a slightly different part of the sky: Back looks left, Forward right, Up higher, so Back then Forward shows the same stars again.
 
 *Also searched as: effects, motion, turn off animations, speed, flourish, starfield, snow, blossoms, leaves, fireflies*
 

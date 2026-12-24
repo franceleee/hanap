@@ -42,6 +42,7 @@ pub(super) fn attach_drive_menu(
     cmds: &RefCell<Vec<DriveCmd>>,
 ) {
     resp.context_menu(|ui| {
+        theme::menu_look(ui);
         let info = drives.iter().find(|d| d.root_path.eq_ignore_ascii_case(root));
         let own = |ui: &mut egui::Ui| drive_items(ui, root, info, pinned, cmds);
         if info.is_some() {
@@ -89,7 +90,8 @@ fn drive_items(
     if info.is_some_and(|d| d.kind == DriveKind::Network) {
         item(ui, true, "🌐 Disconnect".into(), DriveCmd::Windows(r(), DriveAction::Disconnect));
     } else {
-        let can = info.is_some_and(|d| d.can_eject);
+        // An empty disc drive still opens its tray.
+        let can = info.is_some_and(|d| d.can_eject && (!d.no_media || d.kind == DriveKind::Optical));
         item(ui, can, "⏏ Eject".into(), DriveCmd::Windows(r(), DriveAction::Eject));
     }
     let can_format = info.is_some_and(|d| d.kind != DriveKind::Network) && !is_windows_drive(root);
@@ -178,8 +180,12 @@ impl HanapApp {
                     Ok(())
                 }
                 DriveCmd::Windows(root, action) => {
-                    if matches!(action, DriveAction::Eject) {
+                    if matches!(action, DriveAction::Eject | DriveAction::EjectAnyway) {
                         self.status_line = format!("Ejecting {}...", root);
+                        #[cfg(windows)]
+                        if crate::eject::handles(&root) && !self.ejecting.contains(&root) {
+                            self.ejecting.push(root.clone());
+                        }
                     }
                     self.shell_menu.drive(&root, action)
                 }
@@ -231,6 +237,54 @@ impl HanapApp {
         }
     }
 
+    /// Hanap's own Eject ended.
+    pub(super) fn on_eject_done(&mut self, root: String, in_use: Option<Vec<String>>) {
+        self.ejecting.retain(|r| *r != root);
+        match in_use {
+            None => {
+                self.status_line = format!("{} is ejected. Safe to unplug.", root);
+                self.ejected = Some((root, Instant::now()));
+            }
+            Some(programs) => {
+                self.status_line = format!("{} is still in use, not ejected.", root);
+                self.eject_busy = Some((root, programs));
+            }
+        }
+    }
+
+    pub(super) fn ui_eject_busy_modal(&mut self, ctx: &Context) {
+        let Some((root, programs)) = self.eject_busy.take() else {
+            return;
+        };
+        let mut open = true;
+        let mut anyway = false;
+        let mut cancel = false;
+        egui::Window::new("Drive Still in Use")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(360.0)
+            .show(ctx, |ui| {
+                if programs.is_empty() {
+                    ui.label(format!("A program still has something open on {root}, but Windows does not say which one."));
+                } else {
+                    ui.label(format!("{root} is still in use by: {}", programs.join(", ")));
+                }
+                ui.label("If you are done with the drive, just eject it. Only a file that is still being saved right now could be lost.");
+                cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    anyway = ui.button("Eject Anyway").clicked();
+                    cancel |= ui.button("Cancel").clicked();
+                });
+            });
+        if anyway {
+            self.drive_cmds.borrow_mut().push(DriveCmd::Windows(root, DriveAction::EjectAnyway));
+        } else if open && !cancel {
+            self.eject_busy = Some((root, programs));
+        }
+    }
+
     /// A drive was plugged in, ejected, renamed or formatted.
     pub(super) fn on_drives_changed(&mut self) {
         self.request_drives();
@@ -253,6 +307,7 @@ impl HanapApp {
                 && a.volume_name == b.volume_name
                 && a.total_bytes == b.total_bytes
                 && a.is_ready == b.is_ready
+                && a.no_media == b.no_media
         };
         let changed: Vec<String> = self
             .system_drives
@@ -260,9 +315,10 @@ impl HanapApp {
             .filter(|old| !drives.iter().any(|new| same(old, new)))
             .map(|d| d.root_path.clone())
             .collect();
+        // Ejected but still plugged in counts as gone: there is nothing left to browse.
         let gone: Vec<String> = changed
             .iter()
-            .filter(|root| !drives.iter().any(|d| d.root_path == **root))
+            .filter(|root| !drives.iter().any(|d| d.root_path == **root && !d.no_media))
             .cloned()
             .collect();
         self.system_drives = drives;
@@ -274,8 +330,14 @@ impl HanapApp {
             roots.iter().any(|r| path.starts_with(&r.to_ascii_lowercase()))
         };
         self.tree_children_cache.retain(|path, _| !on(path, &changed));
-        if !gone.is_empty() {
-            self.status_line = format!("{} is no longer connected.", gone.join(", "));
+        let ejected = self.ejected.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(60));
+        let news: Vec<&str> = gone
+            .iter()
+            .map(String::as_str)
+            .filter(|root| !self.ejecting.iter().any(|r| r == root) && ejected.map_or(true, |(r, _)| r != root))
+            .collect();
+        if !news.is_empty() {
+            self.status_line = format!("{} is no longer connected.", news.join(", "));
         }
         if self.selected_drive_root.as_deref().is_some_and(|p| on(p, &gone)) {
             self.selected_drive_root = None;

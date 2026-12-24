@@ -249,6 +249,7 @@ impl HanapApp {
                                             self.drive_menu(&btn_resp, &seg_path);
                                         } else {
                                             btn_resp.context_menu(|ui| {
+                                                theme::menu_look(ui);
                                                 let target = Target::Items(vec![seg_path.clone()]);
                                                 with_windows_items(ui, target, Have::ShortMenu, |ui| {
                                                     if ui.button("Open").clicked() {
@@ -716,6 +717,7 @@ impl HanapApp {
                 if self.config.view_mode == ViewMode::Details {
                     ui.separator();
                     ui.menu_button("Columns", |ui| {
+                        theme::menu_look(ui);
                         for col in &mut self.config.column_specs {
                             if col.id == ColumnId::Name {
                                 continue;

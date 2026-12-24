@@ -101,6 +101,7 @@ impl HanapApp {
                                         clicked_sort = Some(col_id);
                                     }
                                     resp.context_menu(|ui| {
+                                        theme::menu_look(ui);
                                         if ui.button("↔ Size Column to Fit").clicked() {
                                             autofit_col = Some(col_id);
                                             ui.close_menu();

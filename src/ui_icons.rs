@@ -495,7 +495,10 @@ pub fn crumb_arrow(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
         ui.spacing_mut().interact_size.y = 18.0;
         ui.menu_button(
             egui::RichText::new("\u{203A}").size(12.0).color(theme::text_muted()),
-            add,
+            |ui| {
+                theme::menu_look(ui);
+                add(ui)
+            },
         );
     });
 }
@@ -525,7 +528,10 @@ pub fn menu_icon_id(
     } else {
         egui::PopupCloseBehavior::CloseOnClickOutside
     };
-    egui::popup::popup_below_widget(ui, id, &resp, behavior, add);
+    egui::popup::popup_below_widget(ui, id, &resp, behavior, |ui| {
+        theme::menu_look(ui);
+        add(ui)
+    });
 }
 
 /// Right-click menu for any text box: Cut, Copy, Paste, Select all, Clear.
@@ -548,6 +554,7 @@ pub fn copy_and_note(ctx: &egui::Context, what: &str, text: String) {
 /// Right-click Copy menu for text that is only displayed. Each entry is (what, text).
 pub fn copy_menu(resp: &Response, entries: &[(&str, &str)]) {
     resp.context_menu(|ui| {
+        theme::menu_look(ui);
         for (what, text) in entries {
             if ui.button(format!("Copy {}", what)).clicked() {
                 copy_and_note(ui.ctx(), what, text.to_string());
@@ -819,6 +826,7 @@ fn text_menu_impl(resp: &Response, text: &mut String, multiline: bool) -> bool {
             v.widgets.hovered.bg_stroke = Stroke::NONE;
 
             egui::Frame::menu(ui.style()).show(ui, |ui| {
+                theme::menu_look(ui);
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
                     let n = text.chars().count();
                     let (a, b) = ctx

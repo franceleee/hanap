@@ -82,6 +82,34 @@ pub fn petal_outline(center: Pos2, len: f32, width: f32, angle: f32, bend: f32, 
     pts
 }
 
+/// [Claude] 1.0.24: one falling snowflake as the eye sees it: a round bit of white fluff, densest
+/// in the middle, with a soft and slightly uneven edge. `seed` gives each its own edge.
+fn snow_fluff(center: Pos2, radius: f32, seed: f32, color: Color32) -> Shape {
+    const AROUND: u32 = 16;
+    // How far out each ring is and how much of the colour is left there.
+    const RINGS: [(f32, f32); 3] = [(0.4, 0.92), (0.72, 0.45), (1.0, 0.0)];
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, color);
+    for (out, strength) in RINGS {
+        for k in 0..AROUND {
+            let angle = k as f32 / AROUND as f32 * std::f32::consts::TAU;
+            let uneven = 1.0 + 0.045 * (angle * 2.0 + seed).sin() + 0.03 * (angle * 3.0 - seed * 1.7).sin();
+            let at = center + Vec2::angled(angle) * (radius * out * uneven);
+            mesh.colored_vertex(at, color.gamma_multiply(strength));
+        }
+    }
+    for k in 0..AROUND {
+        let next = (k + 1) % AROUND;
+        mesh.add_triangle(0, 1 + k, 1 + next);
+        for ring in 0..RINGS.len() as u32 - 1 {
+            let (inner, outer) = (1 + ring * AROUND, 1 + (ring + 1) * AROUND);
+            mesh.add_triangle(inner + k, outer + k, outer + next);
+            mesh.add_triangle(inner + k, outer + next, inner + next);
+        }
+    }
+    Shape::mesh(mesh)
+}
+
 impl SeasonalFlourish {
     pub fn new() -> Self {
         let mut particles = Vec::with_capacity(PARTICLE_COUNT);
@@ -188,22 +216,7 @@ impl SeasonalFlourish {
                     let color = on_light_bg(color);
 
                     let center = Pos2::new(px, py);
-                    if p.size > 3.6 {
-                        // Delicate 6-spoke crystal star for the larger foreground flakes
-                        let r = p.size * 1.15;
-                        let stroke = Stroke::new(1.0_f32, color);
-                        for k in 0..3 {
-                            let angle = (k as f32) * (std::f32::consts::PI / 3.0) + t * 0.25;
-                            let dx = angle.cos() * r;
-                            let dy = angle.sin() * r;
-                            painter.line_segment(
-                                [Pos2::new(px - dx, py - dy), Pos2::new(px + dx, py + dy)],
-                                stroke,
-                            );
-                        }
-                    } else {
-                        painter.circle_filled(center, p.size * 0.7, color);
-                    }
+                    painter.add(snow_fluff(center, p.size * 1.25, p.phase, color));
                 }
                 FlourishMode::Blossoms => {
                     p.y += p.speed * 0.85 * dt;
@@ -322,6 +335,66 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn snow_is_round_fluff_with_a_soft_edge() {
+        for seed in [0.0, 1.3, 4.4] {
+            let Shape::Mesh(m) = snow_fluff(Pos2::ZERO, 10.0, seed, Color32::WHITE) else { panic!("no mesh") };
+            assert!(m.is_valid());
+            let edge = &m.vertices[m.vertices.len() - 16..];
+            assert!(edge.iter().all(|v| v.color.a() == 0), "fades out");
+            assert!(edge.iter().all(|v| (8.7..11.3).contains(&v.pos.to_vec2().length())), "round");
+            assert_eq!(m.vertices[0].color.a(), 255);
+        }
+    }
+
+    /// Snow as it falls in the window, on a dark and a light background, and large to see the
+    /// shape. Run with HANAP_SNOW_PNG=<file>.
+    #[test]
+    #[ignore]
+    fn snow_picture() {
+        let Ok(out) = std::env::var("HANAP_SNOW_PNG") else { return };
+        let (w, h) = (900usize, 420usize);
+        let mut px = vec![[17.0f32, 21.0, 29.0]; w * h];
+        let mut draw = |shape: Shape| {
+            let Shape::Mesh(m) = shape else { return };
+            for t in m.indices.chunks(3) {
+                let v: Vec<_> = t.iter().map(|i| m.vertices[*i as usize]).collect();
+                let area = |a: Pos2, b: Pos2, c: Pos2| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                let all = area(v[0].pos, v[1].pos, v[2].pos);
+                let (lo, hi) = v.iter().fold((v[0].pos, v[0].pos), |(l, h), v| (l.min(v.pos), h.max(v.pos)));
+                for y in lo.y.max(0.0) as usize..=(hi.y as usize).min(h - 1) {
+                    for x in lo.x.max(0.0) as usize..=(hi.x as usize).min(w - 1) {
+                        let p = Pos2::new(x as f32 + 0.5, y as f32 + 0.5);
+                        let part = [area(p, v[1].pos, v[2].pos) / all, area(v[0].pos, p, v[2].pos) / all, area(v[0].pos, v[1].pos, p) / all];
+                        if part.iter().any(|q| *q < 0.0) {
+                            continue;
+                        }
+                        let mix = |f: fn(Color32) -> u8| (0..3).map(|i| part[i] * f(v[i].color) as f32).sum::<f32>();
+                        let left = 1.0 - mix(|c| c.a()) / 255.0;
+                        let add = [mix(|c| c.r()), mix(|c| c.g()), mix(|c| c.b())];
+                        for i in 0..3 {
+                            px[y * w + x][i] = px[y * w + x][i] * left + add[i];
+                        }
+                    }
+                }
+            }
+        };
+        for p in &SeasonalFlourish::new().particles {
+            let alpha = (70.0 + p.size * 22.0).min(155.0) as u8;
+            let color = Color32::from_rgba_unmultiplied(245, 250, 255, alpha);
+            draw(snow_fluff(Pos2::new(p.x * 560.0, p.y * h as f32), p.size * 1.25, p.phase, color));
+        }
+        for (i, seed) in [0.4f32, 2.1, 5.0].into_iter().enumerate() {
+            let color = Color32::from_rgba_unmultiplied(245, 250, 255, 155);
+            draw(snow_fluff(Pos2::new(660.0 + 95.0 * i as f32, 200.0), 40.0, seed, color));
+        }
+        let mut img = image::RgbaImage::new(w as u32, h as u32);
+        for (i, c) in px.iter().enumerate() {
+            img.put_pixel((i % w) as u32, (i / w) as u32, image::Rgba([c[0] as u8, c[1] as u8, c[2] as u8, 255]));
+        }
+        img.save(out).unwrap();
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub(super) fn attach_item_context_menu(
             .any(|p| p.eq_ignore_ascii_case(&rec.path));
 
     resp.context_menu(|ui| {
+        theme::menu_look(ui);
         // The clicked item first; Windows builds one menu per folder, so a selection spread over
         // folders (search results) gets the clicked item only.
         let same_folder = target_paths.iter().all(|p| parent_of_path(p) == parent_of_path(&rec.path));

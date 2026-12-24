@@ -255,6 +255,7 @@ impl HanapApp {
 /// Right-click on a duplicate's name or path.
 pub(super) fn dup_copy_menu(resp: &egui::Response, file: &FileRecord, exclude: &mut Option<String>) {
     resp.context_menu(|ui| {
+        theme::menu_look(ui);
         for (what, text) in [
             ("path", &file.path),
             ("folder path", &file.parent_dir),

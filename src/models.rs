@@ -521,6 +521,14 @@ pub enum BgEvent {
     ActiveDirChanged,
     /// A drive came, went, or got another name.
     DrivesChanged,
+    /// Hanap's own Eject ended. `in_use`: the drive is still open somewhere, with the programs
+    /// Windows named (can be none).
+    EjectDone {
+        root: String,
+        in_use: Option<Vec<String>>,
+    },
+    /// Hanap's own Eject does not work for this device; let Windows do it.
+    EjectWithWindows(String),
     /// Hanap may watch a drive again after an Eject or Format.
     DriveWatchAgain,
     /// A Windows menu item put something new on the clipboard.

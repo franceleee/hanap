@@ -118,6 +118,7 @@ impl HanapApp {
                                             open_new_tab = Some(kf.path.clone());
                                         }
                                         resp.context_menu(|ui| {
+                                            theme::menu_look(ui);
                                             let target = Target::Items(vec![kf.path.clone()]);
                                             with_windows_items(ui, target, Have::ItemMenu, |ui| {
                                                 if ui.button("▶ Open").clicked() {
@@ -180,6 +181,7 @@ impl HanapApp {
                                     open_recycle = true;
                                 }
                                 rb_click.context_menu(|ui| {
+                                    theme::menu_look(ui);
                                     if ui.button("▶ Open Recycle Bin").clicked() {
                                         open_recycle = true;
                                         ui.close_menu();
@@ -254,7 +256,7 @@ impl HanapApp {
                                                 {
                                                     let full = drv.is_ready && drv.total_bytes > 0
                                                         && (drv.used_bytes() as f32 / drv.total_bytes as f32) >= 0.90;
-                                                    let art = if !drv.is_ready {
+                                                    let art = if !drv.is_ready && !drv.no_media {
                                                         crate::art::Art::DriveOffline
                                                     } else if full {
                                                         crate::art::Art::DriveRed
@@ -315,17 +317,21 @@ impl HanapApp {
                                                         ui.painter().rect_filled(filled_rect, 0.0, bar_color);
 
                                                         ui.label(
-                                                            RichText::new(format!(
-                                                                "{} free of {}",
-                                                                format_bytes(drv.free_bytes as i64),
-                                                                format_bytes(drv.total_bytes as i64)
-                                                            ))
+                                                            RichText::new(if self.ejecting.contains(&drv.root_path) {
+                                                                "Ejecting...".to_string()
+                                                            } else {
+                                                                format!(
+                                                                    "{} free of {}",
+                                                                    format_bytes(drv.free_bytes as i64),
+                                                                    format_bytes(drv.total_bytes as i64)
+                                                                )
+                                                            })
                                                             .small()
                                                             .color(theme::text_secondary()),
                                                         );
                                                     } else {
                                                         ui.label(
-                                                            RichText::new("Drive not ready")
+                                                            RichText::new(drv.empty_text())
                                                                 .small()
                                                                 .color(theme::text_muted()),
                                                         );
@@ -485,8 +491,10 @@ impl HanapApp {
         let mut do_toggle_own: Option<String> = None;
 
         resp.context_menu(|ui| {
+            theme::menu_look(ui);
             let mut own = |ui: &mut egui::Ui| {
                 ui.menu_button("👁 View", |ui| {
+                    theme::menu_look(ui);
                     for vm in ViewMode::ALL {
                         if ui
                             .selectable_label(self.config.view_mode == vm, vm.label())
@@ -515,6 +523,7 @@ impl HanapApp {
                     }
                 });
                 ui.menu_button("↕ Sort by", |ui| {
+                    theme::menu_look(ui);
                     let cur_sort = self.search_tabs[self.active_search_tab].query.sort_field;
                     let cur_order = self.search_tabs[self.active_search_tab].query.sort_order;
                     for sf in ColumnId::ALL {
@@ -540,6 +549,7 @@ impl HanapApp {
                     }
                 });
                 ui.menu_button("🗂 Group by", |ui| {
+                    theme::menu_look(ui);
                     for gb in GroupBy::ALL {
                         if ui
                             .selectable_label(self.config.group_by == gb, gb.label())
@@ -565,6 +575,7 @@ impl HanapApp {
                         ui.close_menu();
                     }
                     ui.menu_button("➕ New", |ui| {
+                        theme::menu_look(ui);
                         if ui.button("📁 Folder (Ctrl+Shift+N)").clicked() {
                             do_new_folder = true;
                             ui.close_menu();

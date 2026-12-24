@@ -213,6 +213,7 @@ impl HanapApp {
                 *new_tab_target = Some(TabLocation::Folder(kf.path.clone()));
             }
             resp.context_menu(|ui| {
+                theme::menu_look(ui);
                 let target = Target::Items(vec![kf.path.clone()]);
                 with_windows_items(ui, target, Have::ShortMenu, |ui| {
                     if ui.button("Open").clicked() {
@@ -252,6 +253,7 @@ impl HanapApp {
                 self.drive_menu(&resp, pf);
             } else {
                 resp.context_menu(|ui| {
+                    theme::menu_look(ui);
                     let target = Target::Items(vec![pf.clone()]);
                     with_windows_items(ui, target, Have::ShortMenu, |ui| {
                         if ui.button("Open in New Tab").clicked() {
@@ -425,6 +427,7 @@ impl HanapApp {
                 self.drive_menu(&resp, path);
             } else {
                 resp.context_menu(|ui| {
+                    theme::menu_look(ui);
                     let target = Target::Items(vec![path.to_string()]);
                     with_windows_items(ui, target, Have::ShortMenu, |ui| {
                         if ui.button("Open").clicked() {

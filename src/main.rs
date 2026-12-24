@@ -9,6 +9,8 @@ mod db;
 mod drag_out;
 mod drive_release;
 mod duplicates;
+#[cfg(windows)]
+mod eject;
 mod flourish;
 mod folder_cover;
 mod folder_view;

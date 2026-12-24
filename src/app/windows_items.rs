@@ -57,7 +57,7 @@ pub(super) fn with_windows_items(
         ui.painter().vline(
             x,
             left.top()..=bottom,
-            egui::Stroke::new(1.0_f32, theme::border_subtle()),
+            ui.visuals().widgets.noninteractive.bg_stroke,
         );
     });
 }
@@ -107,6 +107,7 @@ fn draw_items(ui: &mut egui::Ui, menu: &ShellMenu, list: u64, items: &[MenuItem]
             let space = ui.fonts(|f| f.glyph_width(&font, ' ')).max(1.0);
             let pad = ((side + ui.spacing().icon_spacing) / space).round() as usize;
             ui.menu_button(format!("{}{}", " ".repeat(pad), item.text), |ui| {
+                theme::menu_look(ui);
                 egui::ScrollArea::vertical()
                     .max_height(ui.ctx().screen_rect().height() * 0.7)
                     .show(ui, |ui| draw_items(ui, menu, list, &item.children));

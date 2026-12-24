@@ -423,6 +423,12 @@ pub struct HanapApp {
     /// Chosen in a drive's right-click menu this frame.
     drive_cmds: std::cell::RefCell<Vec<drive_menu::DriveCmd>>,
     drive_rename: Option<drive_menu::DriveRename>,
+    /// Drives Hanap is ejecting now.
+    ejecting: Vec<String>,
+    /// An Eject that ended with the drive still in use, and the programs using it.
+    eject_busy: Option<(String, Vec<String>)>,
+    /// Just ejected, so its leaving is not news.
+    ejected: Option<(String, Instant)>,
     /// Read the drive list once more at this time.
     drives_recheck: Option<Instant>,
     text_preview_cache: Option<(String, String, bool)>,
@@ -723,6 +729,9 @@ impl HanapApp {
             confirm_perm_delete: None,
             drive_cmds: Default::default(),
             drive_rename: None,
+            ejecting: Vec::new(),
+            eject_busy: None,
+            ejected: None,
             drives_recheck: None,
             text_preview_cache: None,
             folder_sizes: FolderSizes::default(),
@@ -1040,6 +1049,7 @@ impl HanapApp {
         let modal_open = self.transfer_conflict.is_some()
             || self.confirm_perm_delete.is_some()
             || self.drive_rename.is_some()
+            || self.eject_busy.is_some()
             || self.show_choose_details
             || self.show_command_palette
             || self.show_quick_look;
@@ -1516,6 +1526,9 @@ impl HanapApp {
         if self.drive_rename.is_some() {
             self.ui_rename_drive_modal(ctx);
         }
+        if self.eject_busy.is_some() {
+            self.ui_eject_busy_modal(ctx);
+        }
         self.run_drive_cmds(ctx);
 
         if let Some(note) = self.folder_sizes.end_frame() {
@@ -1529,6 +1542,7 @@ impl HanapApp {
         let modal_open = self.transfer_conflict.is_some()
             || self.confirm_perm_delete.is_some()
             || self.drive_rename.is_some()
+            || self.eject_busy.is_some()
             || self.show_choose_details
             || self.show_command_palette
             || self.show_quick_look;

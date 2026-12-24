@@ -23,6 +23,9 @@ Notes for Claude agents working on Hanap. Shared rules for every AI are in Workf
 - art.rs, anim.rs, guide.rs, guide_text.rs: see above.
 - shell_menu.rs: Windows' right-click menu on its own thread: shown as is (More Windows options), read into a list for Hanap's menus, and drive commands. app/windows_items.rs draws the list beside any Hanap menu (with_windows_items); use it for new file or folder menus. app/drive_menu.rs is the one drive menu (self.drive_menu(&resp, root)).
 - drive_release.rs: every folder watcher goes through hold(), so Eject and Format can make all Hanap windows let go of a drive.
+- eject.rs: Hanap's own Eject for USB, FireWire and memory cards (removes the device, else locks and ejects the media, retries, names who holds it). Discs and disk images use Windows' Eject. Test on a throwaway drive: throwaway_drive_ejects_when_let_go (ignored).
+- theme.rs: every palette keeps its areas apart (test windows_palette_follows_mode_and_accent); a new menu closure starts with theme::menu_look(ui).
+- assets/make_app_icon.ps1 draws app_icon.png and hanap.ico.
 - drag_out.rs: dragging files out of the window into other programs (Windows DoDragDrop). The UI thread waits inside it until the drop; afterwards it posts WM_LBUTTONUP so egui sees the button come up.
 - util.rs: registry integration (default file manager, Win+E key, right-click menu). reveal_in_folder passes `/select,"path"` via raw_arg: plain .arg() quoting breaks paths with spaces (Explorer falls back to Documents).
 - hanap.exe --select <file> opens a window at the file's folder with it selected (Duplicates' Show in Hanap).

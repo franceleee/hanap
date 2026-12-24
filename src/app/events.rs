@@ -1,6 +1,7 @@
 //! [Claude] 1.0.7: Background events, thumbnails, video probes and drive scans. Moved out of app.rs unchanged.
 
 use super::*;
+use crate::shell_menu::DriveAction;
 
 impl HanapApp {
     pub(super) fn process_bg_events(&mut self, ctx: &Context) {
@@ -217,6 +218,12 @@ impl HanapApp {
                     self.clipboard_is_cut = false;
                 }
                 BgEvent::DrivesChanged => self.on_drives_changed(),
+                BgEvent::EjectDone { root, in_use } => self.on_eject_done(root, in_use),
+                BgEvent::EjectWithWindows(root) => {
+                    if let Err(e) = self.shell_menu.drive(&root, DriveAction::EjectWithWindows) {
+                        self.status_line = e;
+                    }
+                }
                 BgEvent::DriveWatchAgain => self.watch_drives_again(),
                 BgEvent::ActiveDirChanged => {
                     if let Some(dir) = self.search_tabs[self.active_search_tab]

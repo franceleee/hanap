@@ -18,6 +18,8 @@ pub struct Palette {
     pub bg_elevated: Color32,
     pub bg_hover: Color32,
     pub bg_selected: Color32,
+    /// Right-click menus, drop-downs, tooltips and dialogs.
+    pub bg_menu: Color32,
     pub border_subtle: Color32,
     pub border_hairline: Color32,
     pub border_active: Color32,
@@ -33,13 +35,14 @@ pub struct Palette {
 }
 
 /// Role key and the label Settings shows for it.
-pub const ROLES: [(&str, &str); 18] = [
+pub const ROLES: [(&str, &str); 19] = [
     ("bg_base", "Deepest background (file area, boxes to type in)"),
-    ("bg_panel", "Panels and menus"),
+    ("bg_panel", "Panels"),
     ("bg_surface", "Buttons and cards"),
     ("bg_elevated", "Button under the pointer"),
     ("bg_hover", "Row under the pointer"),
     ("bg_selected", "Selected items"),
+    ("bg_menu", "Menus, tooltips and dialogs"),
     ("border_subtle", "Borders"),
     ("border_hairline", "Thin dividing lines"),
     ("border_active", "Border under the pointer"),
@@ -63,6 +66,7 @@ impl Palette {
             "bg_elevated" => &mut self.bg_elevated,
             "bg_hover" => &mut self.bg_hover,
             "bg_selected" => &mut self.bg_selected,
+            "bg_menu" => &mut self.bg_menu,
             "border_subtle" => &mut self.border_subtle,
             "border_hairline" => &mut self.border_hairline,
             "border_active" => &mut self.border_active,
@@ -89,6 +93,16 @@ impl Palette {
         luma(self.bg_panel) > 0.5
     }
 
+    /// Between a raised button and the accent, so it stands out from panels and the file area.
+    fn menu_from_rest(&self) -> Color32 {
+        mix(self.bg_elevated, self.accent, if self.is_light() { 0.08 } else { 0.12 })
+    }
+
+    /// The edge of menus and dialogs.
+    fn menu_edge(&self) -> Color32 {
+        mix(self.border_subtle, self.accent, 0.4)
+    }
+
     fn to_map(&self) -> BTreeMap<String, String> {
         ROLES
             .iter()
@@ -102,6 +116,10 @@ impl Palette {
             if let (Some(slot), Some(c)) = (p.get_mut(k), from_hex(v)) {
                 *slot = c;
             }
+        }
+        // Colours chosen before 1.0.24 have none for menus: make one that goes with the rest.
+        if !map.is_empty() && !map.contains_key("bg_menu") {
+            p.bg_menu = p.menu_from_rest();
         }
         p
     }
@@ -135,22 +153,24 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
-/// The look Hanap has always had: calm slate dark.
+/// Hanap's own look: calm slate blue. Its accent is mint since 1.0.24 (Franz), kept to edges and
+/// small highlights; selections and menus stay blue.
 pub const SLATE: Palette = Palette {
-    bg_base: rgb(19, 22, 28),
-    bg_panel: rgb(24, 28, 36),
-    bg_surface: rgb(31, 36, 47),
-    bg_elevated: rgb(41, 48, 63),
-    bg_hover: rgb(33, 39, 52),
-    bg_selected: rgb(29, 54, 86),
-    border_subtle: rgb(44, 51, 66),
-    border_hairline: rgb(30, 35, 46),
-    border_active: rgb(75, 139, 244),
-    accent: rgb(92, 164, 255),
-    accent_soft: rgb(138, 198, 255),
+    bg_base: rgb(11, 13, 18),
+    bg_panel: rgb(28, 33, 43),
+    bg_surface: rgb(45, 53, 70),
+    bg_elevated: rgb(64, 76, 101),
+    bg_hover: rgb(40, 50, 70),
+    bg_selected: rgb(38, 68, 110),
+    bg_menu: rgb(50, 63, 90),
+    border_subtle: rgb(82, 95, 122),
+    border_hairline: rgb(57, 67, 87),
+    border_active: rgb(104, 200, 156),
+    accent: rgb(116, 219, 168),
+    accent_soft: rgb(166, 236, 203),
     text_primary: rgb(238, 242, 247),
-    text_secondary: rgb(180, 190, 203),
-    text_muted: rgb(132, 143, 159),
+    text_secondary: rgb(190, 200, 213),
+    text_muted: rgb(152, 163, 180),
     text_strong: rgb(255, 255, 255),
     success: rgb(110, 231, 168),
     warning: rgb(251, 191, 100),
@@ -158,20 +178,21 @@ pub const SLATE: Palette = Palette {
 };
 
 pub const MIDNIGHT: Palette = Palette {
-    bg_base: rgb(9, 12, 24),
-    bg_panel: rgb(13, 18, 34),
-    bg_surface: rgb(20, 27, 50),
-    bg_elevated: rgb(31, 41, 74),
-    bg_hover: rgb(24, 33, 60),
-    bg_selected: rgb(33, 52, 110),
-    border_subtle: rgb(37, 48, 82),
-    border_hairline: rgb(22, 30, 54),
+    bg_base: rgb(4, 7, 17),
+    bg_panel: rgb(17, 24, 46),
+    bg_surface: rgb(32, 43, 80),
+    bg_elevated: rgb(50, 64, 114),
+    bg_hover: rgb(33, 45, 84),
+    bg_selected: rgb(48, 74, 154),
+    bg_menu: rgb(41, 53, 100),
+    border_subtle: rgb(76, 94, 148),
+    border_hairline: rgb(49, 62, 104),
     border_active: rgb(124, 140, 255),
     accent: rgb(130, 150, 255),
     accent_soft: rgb(176, 192, 255),
     text_primary: rgb(232, 236, 252),
-    text_secondary: rgb(172, 182, 214),
-    text_muted: rgb(122, 133, 170),
+    text_secondary: rgb(182, 192, 222),
+    text_muted: rgb(144, 155, 192),
     text_strong: rgb(255, 255, 255),
     success: rgb(110, 231, 168),
     warning: rgb(251, 191, 100),
@@ -179,20 +200,21 @@ pub const MIDNIGHT: Palette = Palette {
 };
 
 pub const GRAPHITE: Palette = Palette {
-    bg_base: rgb(22, 22, 22),
-    bg_panel: rgb(30, 30, 30),
-    bg_surface: rgb(40, 40, 40),
-    bg_elevated: rgb(56, 56, 56),
-    bg_hover: rgb(45, 45, 45),
-    bg_selected: rgb(38, 72, 70),
-    border_subtle: rgb(60, 60, 60),
-    border_hairline: rgb(38, 38, 38),
+    bg_base: rgb(14, 14, 14),
+    bg_panel: rgb(35, 35, 35),
+    bg_surface: rgb(56, 56, 56),
+    bg_elevated: rgb(80, 80, 80),
+    bg_hover: rgb(54, 54, 54),
+    bg_selected: rgb(34, 94, 90),
+    bg_menu: rgb(62, 70, 69),
+    border_subtle: rgb(102, 102, 102),
+    border_hairline: rgb(68, 68, 68),
     border_active: rgb(90, 200, 185),
     accent: rgb(96, 205, 190),
     accent_soft: rgb(150, 226, 216),
     text_primary: rgb(236, 236, 236),
-    text_secondary: rgb(186, 186, 186),
-    text_muted: rgb(138, 138, 138),
+    text_secondary: rgb(196, 196, 196),
+    text_muted: rgb(160, 160, 160),
     text_strong: rgb(255, 255, 255),
     success: rgb(120, 220, 140),
     warning: rgb(240, 190, 90),
@@ -201,19 +223,20 @@ pub const GRAPHITE: Palette = Palette {
 
 pub const LIGHT: Palette = Palette {
     bg_base: rgb(255, 255, 255),
-    bg_panel: rgb(243, 245, 248),
-    bg_surface: rgb(252, 252, 253),
-    bg_elevated: rgb(226, 233, 243),
-    bg_hover: rgb(229, 238, 250),
-    bg_selected: rgb(204, 226, 255),
-    border_subtle: rgb(200, 207, 219),
-    border_hairline: rgb(222, 227, 235),
+    bg_panel: rgb(226, 232, 241),
+    bg_surface: rgb(250, 252, 254),
+    bg_elevated: rgb(202, 217, 238),
+    bg_hover: rgb(218, 232, 250),
+    bg_selected: rgb(172, 208, 252),
+    bg_menu: rgb(196, 216, 243),
+    border_subtle: rgb(144, 157, 178),
+    border_hairline: rgb(186, 196, 211),
     border_active: rgb(0, 103, 192),
     accent: rgb(0, 103, 192),
     accent_soft: rgb(0, 84, 160),
     text_primary: rgb(24, 28, 36),
-    text_secondary: rgb(68, 78, 94),
-    text_muted: rgb(100, 110, 126),
+    text_secondary: rgb(56, 66, 82),
+    text_muted: rgb(80, 90, 106),
     text_strong: rgb(0, 0, 0),
     success: rgb(16, 124, 64),
     warning: rgb(168, 98, 0),
@@ -221,20 +244,21 @@ pub const LIGHT: Palette = Palette {
 };
 
 pub const PAPER: Palette = Palette {
-    bg_base: rgb(253, 250, 243),
-    bg_panel: rgb(243, 237, 225),
-    bg_surface: rgb(250, 246, 237),
-    bg_elevated: rgb(233, 223, 203),
-    bg_hover: rgb(238, 229, 211),
-    bg_selected: rgb(230, 211, 172),
-    border_subtle: rgb(212, 199, 176),
-    border_hairline: rgb(228, 219, 201),
+    bg_base: rgb(255, 253, 247),
+    bg_panel: rgb(235, 226, 207),
+    bg_surface: rgb(252, 248, 239),
+    bg_elevated: rgb(221, 205, 172),
+    bg_hover: rgb(240, 228, 202),
+    bg_selected: rgb(222, 193, 138),
+    bg_menu: rgb(228, 209, 170),
+    border_subtle: rgb(166, 146, 112),
+    border_hairline: rgb(203, 187, 157),
     border_active: rgb(168, 96, 30),
     accent: rgb(170, 94, 28),
     accent_soft: rgb(136, 74, 20),
     text_primary: rgb(42, 35, 28),
-    text_secondary: rgb(92, 80, 66),
-    text_muted: rgb(118, 104, 88),
+    text_secondary: rgb(80, 68, 54),
+    text_muted: rgb(98, 84, 68),
     text_strong: rgb(0, 0, 0),
     success: rgb(56, 118, 48),
     warning: rgb(166, 98, 0),
@@ -248,6 +272,7 @@ pub const HIGH_CONTRAST: Palette = Palette {
     bg_elevated: rgb(40, 40, 40),
     bg_hover: rgb(32, 32, 32),
     bg_selected: rgb(0, 64, 128),
+    bg_menu: rgb(0, 0, 84),
     border_subtle: rgb(200, 200, 200),
     border_hairline: rgb(120, 120, 120),
     border_active: rgb(255, 255, 0),
@@ -264,20 +289,21 @@ pub const HIGH_CONTRAST: Palette = Palette {
 
 /// Windows' own dark mode (File Explorer's greys); the accent comes from Windows.
 const WINDOWS_DARK: Palette = Palette {
-    bg_base: rgb(25, 25, 25),
-    bg_panel: rgb(32, 32, 32),
-    bg_surface: rgb(43, 43, 43),
-    bg_elevated: rgb(58, 58, 58),
-    bg_hover: rgb(46, 46, 46),
+    bg_base: rgb(14, 14, 14),
+    bg_panel: rgb(36, 36, 36),
+    bg_surface: rgb(58, 58, 58),
+    bg_elevated: rgb(82, 82, 82),
+    bg_hover: rgb(54, 54, 54),
     bg_selected: rgb(30, 60, 90),
-    border_subtle: rgb(64, 64, 64),
-    border_hairline: rgb(40, 40, 40),
+    bg_menu: rgb(66, 66, 66),
+    border_subtle: rgb(104, 104, 104),
+    border_hairline: rgb(70, 70, 70),
     border_active: rgb(96, 205, 255),
     accent: rgb(96, 205, 255),
     accent_soft: rgb(153, 235, 255),
     text_primary: rgb(255, 255, 255),
-    text_secondary: rgb(200, 200, 200),
-    text_muted: rgb(150, 150, 150),
+    text_secondary: rgb(208, 208, 208),
+    text_muted: rgb(168, 168, 168),
     text_strong: rgb(255, 255, 255),
     success: rgb(108, 203, 95),
     warning: rgb(252, 225, 0),
@@ -286,19 +312,20 @@ const WINDOWS_DARK: Palette = Palette {
 
 const WINDOWS_LIGHT: Palette = Palette {
     bg_base: rgb(255, 255, 255),
-    bg_panel: rgb(243, 243, 243),
+    bg_panel: rgb(229, 229, 229),
     bg_surface: rgb(251, 251, 251),
-    bg_elevated: rgb(229, 229, 229),
-    bg_hover: rgb(234, 234, 234),
+    bg_elevated: rgb(208, 208, 208),
+    bg_hover: rgb(222, 222, 222),
     bg_selected: rgb(204, 232, 255),
-    border_subtle: rgb(206, 206, 206),
-    border_hairline: rgb(229, 229, 229),
+    bg_menu: rgb(214, 214, 214),
+    border_subtle: rgb(150, 150, 150),
+    border_hairline: rgb(190, 190, 190),
     border_active: rgb(0, 95, 184),
     accent: rgb(0, 95, 184),
     accent_soft: rgb(0, 74, 152),
     text_primary: rgb(26, 26, 26),
-    text_secondary: rgb(80, 80, 80),
-    text_muted: rgb(110, 110, 110),
+    text_secondary: rgb(62, 62, 62),
+    text_muted: rgb(86, 86, 86),
     text_strong: rgb(0, 0, 0),
     success: rgb(15, 123, 15),
     warning: rgb(157, 93, 0),
@@ -349,7 +376,7 @@ impl Scheme {
     pub fn tooltip(self) -> &'static str {
         match self {
             Scheme::Windows => "Windows' light or dark app mode with your Windows accent colour. A change in Windows Settings shows here within a few seconds.",
-            Scheme::Slate => "Hanap's original slate dark.",
+            Scheme::Slate => "Hanap's own slate blue with a mint accent.",
             Scheme::Midnight => "Deep navy blue.",
             Scheme::Graphite => "Neutral greys with a teal accent.",
             Scheme::Light => "White and light grey with a blue accent.",
@@ -466,6 +493,7 @@ pub fn bg_surface() -> Color32 { palette().bg_surface }
 pub fn bg_elevated() -> Color32 { palette().bg_elevated }
 pub fn bg_hover() -> Color32 { palette().bg_hover }
 pub fn bg_selected() -> Color32 { palette().bg_selected }
+pub fn bg_menu() -> Color32 { palette().bg_menu }
 pub fn border_subtle() -> Color32 { palette().border_subtle }
 pub fn border_hairline() -> Color32 { palette().border_hairline }
 pub fn border_active() -> Color32 { palette().border_active }
@@ -577,8 +605,9 @@ fn palette_from_windows(wc: WinColors) -> Palette {
     p.accent = accent;
     p.accent_soft = soft;
     p.border_active = accent;
-    p.bg_selected = mix(p.bg_panel, wc.accent, if wc.light { 0.22 } else { 0.38 });
-    p.bg_hover = mix(p.bg_panel, wc.accent, if wc.light { 0.08 } else { 0.10 });
+    p.bg_selected = mix(p.bg_panel, wc.accent, if wc.light { 0.30 } else { 0.48 });
+    p.bg_hover = mix(p.bg_panel, wc.accent, if wc.light { 0.12 } else { 0.18 });
+    p.bg_menu = mix(p.bg_menu, wc.accent, if wc.light { 0.10 } else { 0.14 });
     p
 }
 
@@ -982,7 +1011,7 @@ fn apply_theme(ctx: &Context, base: f32, code_size: f32) {
     let mut visuals = if p.is_light() { egui::Visuals::light() } else { egui::Visuals::dark() };
     visuals.override_text_color = Some(p.text_primary);
     visuals.panel_fill = p.bg_panel;
-    visuals.window_fill = p.bg_panel;
+    visuals.window_fill = p.bg_menu;
     visuals.extreme_bg_color = p.bg_base;
     visuals.faint_bg_color = p.bg_surface;
     visuals.code_bg_color = p.bg_surface;
@@ -994,7 +1023,16 @@ fn apply_theme(ctx: &Context, base: f32, code_size: f32) {
     visuals.menu_rounding = Rounding::ZERO;
     // No vertical guide line beside the contents of folded sections and nested lists.
     visuals.indent_has_left_vline = false;
-    visuals.window_stroke = Stroke::new(1.0_f32, p.border_subtle);
+    visuals.window_stroke = Stroke::new(1.0_f32, p.menu_edge());
+    // A clear shadow lifts menus and dialogs off what is behind them.
+    let shadow = |blur: f32| egui::Shadow {
+        offset: Vec2::new(0.0, 4.0),
+        blur,
+        spread: 1.0,
+        color: Color32::from_black_alpha(if p.is_light() { 70 } else { 170 }),
+    };
+    visuals.popup_shadow = shadow(12.0);
+    visuals.window_shadow = shadow(20.0);
     visuals.selection.bg_fill = p.bg_selected;
     visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
 
@@ -1021,6 +1059,19 @@ fn apply_theme(ctx: &Context, base: f32, code_size: f32) {
     style.interaction.interact_radius = 0.0;
     // Into both of egui's styles, so a Windows light/dark switch while Hanap runs keeps this look.
     ctx.all_styles_mut(|s| *s = style.clone());
+}
+
+/// Called first in every menu: the row under the pointer and the dividing lines in colours that
+/// show on the menu's own background.
+pub fn menu_look(ui: &mut egui::Ui) {
+    let p = palette();
+    let w = &mut ui.visuals_mut().widgets;
+    let row = mix(p.bg_menu, p.text_primary, 0.18);
+    for state in [&mut w.hovered, &mut w.active, &mut w.open] {
+        state.bg_fill = row;
+        state.weak_bg_fill = row;
+    }
+    w.noninteractive.bg_stroke.color = mix(p.bg_menu, p.text_primary, 0.28);
 }
 
 #[cfg(test)]
@@ -1094,6 +1145,9 @@ mod tests {
         let p = a.palette();
         assert_eq!(p.accent, SLATE.accent, "a missing role comes from Slate");
         assert_eq!(p.danger, rgb(1, 2, 3));
+        // Colours of an older version bring no menu colour; it must suit them, not Slate.
+        a.custom.remove("bg_menu");
+        assert!(luma(a.palette().bg_menu) > 0.5, "a light scheme gets a light menu");
         assert_eq!(from_hex("zz"), None);
         let json = serde_json::to_string(&a).unwrap();
         let back: Appearance = serde_json::from_str(&json).unwrap();
@@ -1112,10 +1166,33 @@ mod tests {
         assert!(dark.accent.r() > 200 && light.accent == red);
         // Every scheme keeps text readable on its panels and its selection.
         for p in [SLATE, MIDNIGHT, GRAPHITE, LIGHT, PAPER, HIGH_CONTRAST, dark, light] {
-            for bg in [p.bg_panel, p.bg_base, p.bg_surface, p.bg_selected, p.bg_hover] {
+            for bg in [p.bg_panel, p.bg_base, p.bg_surface, p.bg_selected, p.bg_hover, p.bg_menu] {
                 assert!((luma(p.text_primary) - luma(bg)).abs() > 0.5, "{:?}", p);
             }
-            assert!((luma(p.text_muted) - luma(p.bg_panel)).abs() > 0.3, "{:?}", p);
+            for bg in [p.bg_panel, p.bg_menu] {
+                assert!((luma(p.text_muted) - luma(bg)).abs() > 0.3, "{:?}", p);
+            }
+            // The areas can be told apart: file area, panels, buttons, menus and borders.
+            let far = |a: Color32, b: Color32| {
+                let d = |x: u8, y: u8| (x as i32 - y as i32).abs();
+                d(a.r(), b.r()) + d(a.g(), b.g()) + d(a.b(), b.b())
+            };
+            if p == HIGH_CONTRAST {
+                // Black everywhere, told apart by its white borders.
+                assert!(far(p.border_subtle, p.bg_panel) > 500);
+                continue;
+            }
+            for (a, b, least) in [
+                (p.bg_base, p.bg_panel, 50),
+                (p.bg_panel, p.bg_surface, 50),
+                (p.bg_surface, p.bg_elevated, 60),
+                (p.bg_panel, p.bg_menu, 35),
+                (p.bg_base, p.bg_menu, 90),
+                (p.bg_panel, p.border_subtle, 150),
+                (p.menu_edge(), p.bg_menu, 100),
+            ] {
+                assert!(far(a, b) >= least, "{a:?} and {b:?} blend together ({}): {p:?}", far(a, b));
+            }
         }
     }
 
