@@ -1,4 +1,4 @@
-# Hanap 1.0.24 Guide
+# Hanap 1.0.25 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -8,7 +8,7 @@ Open it inside Hanap with F1 or the Guide tab. This file is generated from src/g
 
 Hanap is a fast file browser and search tool for Windows 10 and 11. Seeker browses folders, search finds files across your indexed drives in an instant.
 
-Hanap has five tabs along the top: Seeker (browse folders and drives), Duplicates (find exact copies), SQL Playground (practice SQL on your own file list), Drives & Settings, and Guide. The window title follows the folder you are in. A single right-hand panel holds Preview, Quick Access, and This PC (all collapsible and reorderable). Everything you click while browsing is a symbol button; hover any of them to see its name and shortcut. A button lights up and takes a click only while the pointer is on the button itself.
+Hanap has five tabs along the top: Seeker (browse folders and drives), Duplicates (find exact copies), SQL Playground (practice SQL on your own file list), Drives & Settings, and Guide. The window title follows the folder you are in. Quick Access and This PC are on the left and the Preview is on the right. Everything you click while browsing is a symbol button; hover any of them to see its name and shortcut. A button lights up and takes a click only while the pointer is on the button itself.
 
 *Also searched as: what is this, overview, about*
 
@@ -58,27 +58,31 @@ The bar shows the path as clickable pieces. The small arrow after each piece lis
 
 *Also searched as: breadcrumb, type a path, path bar, jump to folder*
 
-### Your programs in the right-click menu
+### Right-click menu
 
-Right-click shows Hanap's items on the left and, beside them, everything Windows and your programs add on this PC.
+Right-click shows one menu, the same one Windows 10 Explorer shows, with everything your programs add to it.
 
-The right column, Windows and your programs, lists what is installed on the PC you are on: for example MediaInfo, VLC, ShareX, Git, PowerRename, Send to, and any entry you added yourself. Nothing needs to be set up in Hanap; a new program's items show the next time you right-click. The list is read from Windows each time the menu opens and can take a moment (Loading). Items Hanap already has, such as Copy and Delete, are not shown twice. Hold Shift while right-clicking for the extra items Windows hides. It works on files, folders, empty space, drives, the folder tree, Quick Access and the pieces of the address bar.
+It is Windows' own menu, so the order and the items are the ones you know: Open at the top, your programs (VLC, ShareX, Git, PowerRename and so on), Send to, Cut, Copy, Create shortcut, Delete, Rename and Properties. A new program's items show by themselves.
 
-More Windows options at the bottom opens the complete Windows menu at the mouse pointer. It is drawn by Windows, so it looks different from Hanap. If the selected items are in different folders (search results), it applies to the clicked item only. Some Windows 11 items that exist only in its newer menu may be missing.
+Hanap adds only a few lines: Open in new tab and Open in new window on folders, Open file location on search results, and one Hanap submenu for what Explorer does not have (folder cover, own view, Exclude from Duplicates, Scan now, Copy path, Copy name, Show in Windows Explorer).
+
+On empty space the menu starts with View, Sort by, Group by and Refresh, then Paste, New and Properties.
+
+Right-clicking something that is not selected selects it first. Hold Shift for the extra items Windows hides, such as Copy as path and Open PowerShell window here; Shift while choosing Delete deletes permanently. Shift+F10 opens the menu from the keyboard. If the selected items are in different folders (search results), your programs' items apply to the clicked one; Cut, Copy and Delete take all of them.
 
 *Also searched as: right click, context menu, google drive, send to, show more options, mediainfo, count frames, my own actions*
 
 ### Drive menu: Eject, Format, Rename
 
-Right-click a drive anywhere it is shown to eject, format, rename, copy, paste, scan it or see its properties.
+Right-click a drive anywhere it is shown to eject, format or rename it, or see its properties.
 
-The same menu opens on a drive in This PC, the folder tree, Quick Access, the address bar, the Preview and Drives & Settings. Beside it are the Windows items for that drive, such as BitLocker. In the drive list of the address bar and in the Command Palette, right-click opens the Windows menu of the drive instead.
+The Windows menu of the drive opens in This PC, the folder tree, Quick Access, the address bar, the Preview, Drives & Settings and the Command Palette.
 
-Eject works for USB sticks and disks, memory cards, discs and mounted disk images, and is dimmed for disks inside the PC. A network drive shows Disconnect in its place. Before ejecting, every open Hanap window lets go of the drive.
+Eject shows for USB sticks and disks, memory cards, discs and mounted disk images. A network drive shows Disconnect. Before ejecting, every open Hanap window lets go of the drive.
 
 For USB drives and memory cards Hanap has its own Eject. Windows' Eject often says a drive is in use when nothing is; Hanap asks the background programs of Windows (Explorer, Windows Search, Defender) to let go, keeps trying for a few seconds, and cuts them off if they are the only ones left. When another program has a file open, or Explorer is still copying, Hanap names it and lets you choose Eject Anyway or Cancel. Eject Anyway is fine when you are done with the drive; only a file still being saved at that moment could be lost. The status line says when it is safe to unplug. If a drive stays in the list after that, it shows as empty and safe to unplug.
 
-Format opens Windows' own Format window; nothing is erased until you press Start there. It is dimmed for the drive Windows runs from.
+Format opens Windows' own Format window; nothing is erased until you press Start there.
 
 Rename (F2 on a selected drive in This PC) changes the drive's name; Windows may ask for permission. Alt+Enter opens Properties.
 
@@ -95,17 +99,17 @@ Tabs keep their own history for Back and Forward and their own search. The plus 
 Folder memory: every Hanap window remembers its own tabs and which one is in front, and saves them every time they change. Next time Hanap starts:
 - If you closed the windows one at a time, the window you closed last comes back.
 - If all windows ended at once (End task in Task Manager, Windows shutting down or restarting, or a crash), every one of them comes back as its own window with its own tabs. Windows closed within a few seconds of each other count as closed together.
-Windows open at the default size and place. Folders that are gone, or on a drive that is not plugged in, are skipped; a window with none left starts at This PC. Nothing is reopened when another Hanap window is already open, or when Hanap is opened at a folder from elsewhere (Win+E, Open in Hanap, Show in Hanap): that folder opens on its own. Turn it off in Drives & Settings, Behavior: Reopen the folders that were open last time.
+A window opens at the size and place the last one had, a little further down when another one is open. Folders that are gone, or on a drive that is not plugged in, are skipped; a window with none left starts at This PC. Nothing is reopened when another Hanap window is already open, or when Hanap is opened at a folder from elsewhere (Win+E, Open in Hanap, Show in Hanap): that folder opens on its own. Turn it off in Drives & Settings, Behavior: Reopen the folders that were open last time.
 
 *Also searched as: new tab, close tab, multiple folders, folder memory, remember tabs, reopen folders, restore tabs, session*
 
-## Right panel
+## Side panels
 
-### Right panel layout
+### Side panels
 
-One single panel on the right holding Preview, Quick Access, and This PC. Collapse any section or move them up and down.
+As in Windows 10: Quick Access and This PC on the left, the Preview on the right. Fold any section.
 
-All three sections live together in one single right-hand panel: Preview on top by default, followed by Quick Access and This PC. Click any section title to fold it, or use the up and down arrows on each section header to reorder them however you like. Drag the panel edge to resize it. Alt+P toggles the Preview section, and the toolbar icons toggle Navigation and Preview.
+Click a section title to fold it. The arrows on Quick Access and This PC swap their order. Drag a panel's edge to resize it. Alt+P shows or hides the Preview, and the two toolbar buttons show or hide each side. In a small window the Preview goes first, then the left side, so the files keep their room; they come back when the window is larger.
 
 Hanap remembers what you fold and unfold: the panel sections, the folders you unfolded in the This PC tree, the Folders and Devices and drives groups on the This PC page, file groups (for example Today or Videos when you group by date or type) and Excluded folders in Duplicates. They stay that way when you come back, also after closing Hanap.
 
@@ -129,7 +133,7 @@ Folder sizes: a selected folder shows its size and how many files and folders ar
 
 Your usual folders (Desktop, Downloads, Documents and so on), All Indexed Files, pinned folders and the Recycle Bin.
 
-Right-click a folder and choose Pin to Quick Access to add it here; right-click a pinned folder to unpin it. Middle-click opens in a new tab. Drag files onto an entry to move them there.
+Right-click a folder and choose Pin to Quick access to add it here; right-click a pinned folder and choose Unpin from Quick access to remove it. Middle-click opens in a new tab. Drag files onto an entry to move them there.
 
 *Also searched as: favorites, pinned, shortcuts, pin folder*
 
@@ -147,7 +151,7 @@ Offline drives you configured still show so you can see their indexed files. Dra
 
 Eight views: Extra large, Large, Medium and Small icons, List, Details, Tiles and Content. Pick one from View, or press Ctrl+Shift+1 to 8.
 
-Details shows columns you can sort, resize and choose (Columns button). Icon views show pictures and video frames as thumbnails. Group lets you group by type, date, size and more; a group you fold stays folded until you open it again. Right-click empty space for the same View, Sort and Group menus.
+Details shows columns you can sort, resize and choose (Columns button). Icon views show pictures and video frames as thumbnails. Group lets you group by type, date, size and more; a group you fold stays folded until you open it again. Right-click empty space for the same View, Sort by and Group by menus.
 
 *Also searched as: change view, list view, details view, thumbnails*
 
@@ -173,11 +177,11 @@ Drawn pictures are kept in the thumbnail cache in the data folder, so a model is
 
 ### Folder pictures
 
-A folder shows a picture or video frame from inside it on its front, so you can see what it holds without opening it. Right-click a picture and choose Use as Folder Cover to pick it yourself.
+A folder shows a picture or video frame from inside it on its front, so you can see what it holds without opening it. Right-click a picture and choose Hanap, Use as folder cover to pick it yourself.
 
 The picture fills the front of the folder and is cut to fit, never stretched and never over the edges. Hanap uses the first picture or video frame by name directly in the folder. If there is none, it looks in the folder's subfolders, one level down only. Folders without pictures or videos stay plain.
 
-To choose the picture yourself, right-click a picture or video and choose Use as Folder Cover: it goes on the folder it is in. Right-click that folder and choose Use Automatic Folder Cover to let Hanap pick again. Your choices are kept after closing Hanap.
+To choose the picture yourself, right-click a picture or video and choose Hanap, Use as folder cover: it goes on the folder it is in. Right-click that folder and choose Hanap, Use automatic folder cover to let Hanap pick again. Your choices are kept after closing Hanap.
 
 Videos show the preview frame from the video preview scan; a video without one is skipped. Pictures already shown elsewhere in Hanap are reused, not loaded again. Archive drives are never read for this: their folders use the saved list. F5 looks for the pictures again.
 
@@ -191,7 +195,7 @@ Every folder uses the same view. Change the view in any folder and all folders f
 
 The universal view is the layout (View), sort, groups, zoom and columns. Changing any of them in a normal folder changes them for every normal folder and every new tab, so you set it up once.
 
-To make one folder different, open it and click the folder-view button in the toolbar (next to Sort), or right-click the folder and choose Give This Folder Its Own View. The button is lit while you are in such a folder. Any view change you make there stays with that folder only. Click the button again (or right-click and choose Use the Universal View) to put the folder back on the universal view.
+To make one folder different, open it and click the folder-view button in the toolbar (next to Sort), or right-click the folder and choose Hanap, Own view for this folder. The button is lit while you are in such a folder. Any view change you make there stays with that folder only. Click the button again (or choose the same menu line again) to put the folder back on the universal view.
 
 Drives & Settings, Folder Views, lists these folders. Tick Subfolders too to give a folder's subfolders the same view; a subfolder with its own view still keeps its own. The × button puts a folder back on the universal view.
 
@@ -351,7 +355,7 @@ F1 Guide, Ctrl+K Command Palette, Space Quick Look, Ctrl+F search, Ctrl+L or Alt
 
 Ctrl+K opens the Command Palette to jump to folders, drives, views, toggles, or SQL starter queries. Space opens Quick Look on the selected image, video preview, or text file (use arrow keys to step through files, Space or Esc to close).
 
-Ctrl+A select all, Ctrl+I invert selection, Esc clear selection, Ctrl+C / Ctrl+X / Ctrl+V copy, cut, paste, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+Shift+N new folder, Shift+Del permanent delete, Alt+Enter properties, Alt+P preview, Ctrl+Shift+1 to 8 views, Ctrl + mouse wheel zoom, Backspace back, Enter open.
+Ctrl+A select all, Ctrl+I invert selection, Esc clear selection, Ctrl+C / Ctrl+X / Ctrl+V copy, cut, paste, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+Shift+N new folder, Shift+Del permanent delete, Alt+Enter properties, Shift+F10 right-click menu, Alt+P preview, Ctrl+Shift+1 to 8 views, Ctrl + mouse wheel zoom, Backspace back, Enter open.
 
 Copy, cut and paste use the Windows clipboard, so they work between Hanap and Explorer; Paste takes whatever is on the clipboard now. Pasting a copy into its own folder makes a "- Copy". Text that is only shown (paths, names, the Preview, Duplicates, SQL results, the message at the bottom) has a right-click Copy menu that copies the whole item; Ctrl+C copies just the part you highlighted.
 

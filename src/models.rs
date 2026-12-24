@@ -507,11 +507,6 @@ pub enum BgEvent {
     DuplicateFailed(String),
     WatcherChanged,
     StatusMessage(String),
-    FileOpProgress(String),
-    FileOpFinished {
-        message: String,
-        dest_dir: String,
-    },
     FileTransferTick(FileTransferProgress),
     FileTransferFinished {
         message: String,
@@ -531,6 +526,11 @@ pub enum BgEvent {
     EjectWithWindows(String),
     /// Hanap may watch a drive again after an Eject or Format.
     DriveWatchAgain,
+    /// Chosen in the right-click menu, for Hanap to carry out (shell_menu.rs).
+    MenuPicked {
+        id: u64,
+        pick: crate::shell_menu::Picked,
+    },
     /// A Windows menu item put something new on the clipboard.
     ShellClipboardChanged,
     LiveSearchResults {

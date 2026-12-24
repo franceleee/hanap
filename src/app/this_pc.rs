@@ -1,15 +1,11 @@
-//! [Claude] 1.0.7: This PC view and the empty-space right-click menu. Moved out of app.rs unchanged.
+//! [Claude] 1.0.7: This PC view. Moved out of app.rs unchanged.
 
 use super::*;
-use super::windows_items::with_windows_items;
-use crate::shell_menu::{Have, Target};
 
 impl HanapApp {
     pub(super) fn ui_this_pc_view(&mut self, ui: &mut egui::Ui) {
         let mut open_folder: Option<String> = None;
         let mut open_new_tab: Option<String> = None;
-        let mut open_in_win_explorer: Option<String> = None;
-        let mut open_props: Option<String> = None;
 
         self.drive_keys(ui);
         if !ui.ctx().wants_keyboard_input()
@@ -117,28 +113,7 @@ impl HanapApp {
                                         if resp.middle_clicked() {
                                             open_new_tab = Some(kf.path.clone());
                                         }
-                                        resp.context_menu(|ui| {
-                                            theme::menu_look(ui);
-                                            let target = Target::Items(vec![kf.path.clone()]);
-                                            with_windows_items(ui, target, Have::ItemMenu, |ui| {
-                                                if ui.button("▶ Open").clicked() {
-                                                    open_folder = Some(kf.path.clone());
-                                                    ui.close_menu();
-                                                }
-                                                if ui.button("➕ Open in New Tab").clicked() {
-                                                    open_new_tab = Some(kf.path.clone());
-                                                    ui.close_menu();
-                                                }
-                                                if ui.button("📂 Open in Windows Explorer").clicked() {
-                                                    open_in_win_explorer = Some(kf.path.clone());
-                                                    ui.close_menu();
-                                                }
-                                                if ui.button("ℹ Properties").clicked() {
-                                                    open_props = Some(kf.path.clone());
-                                                    ui.close_menu();
-                                                }
-                                            });
-                                        });
+                                        folder_menu(&resp, &kf.path, &self.drive_cmds);
                                     }
                                 });
                                 ui.add_space(6.0);
@@ -378,7 +353,7 @@ impl HanapApp {
                                     if resp.middle_clicked() {
                                         open_new_tab = Some(drv.root_path.clone());
                                     }
-                                    self.drive_menu(&resp, &drv.root_path);
+                                    folder_menu(&resp, &drv.root_path, &self.drive_cmds);
                                 }
                             });
                             ui.add_space(6.0);
@@ -431,7 +406,7 @@ impl HanapApp {
                                     if resp.clicked() {
                                         self.selected_drive_root = Some(norm.clone());
                                     }
-                                    self.drive_menu(&resp, &norm);
+                                    folder_menu(&resp, &norm, &self.drive_cmds);
                                 }
                             });
                         }
@@ -447,7 +422,10 @@ impl HanapApp {
             if bg.clicked() {
                 self.selected_drive_root = None;
             }
-            self.attach_background_context_menu(&bg);
+            if right_clicked(&bg) {
+                self.selected_drive_root = None;
+                self.show_background_menu();
+            }
         }
 
         if let Some(f) = open_folder {
@@ -455,224 +433,6 @@ impl HanapApp {
         }
         if let Some(f) = open_new_tab {
             self.open_new_explorer_tab(TabLocation::Folder(f));
-        }
-        if let Some(p) = open_in_win_explorer {
-            if let Err(e) = open_in_explorer(&p) {
-                self.status_line = e;
-            }
-        }
-        if let Some(p) = open_props {
-            if let Err(e) = open_properties_dialog(&p) {
-                self.status_line = e;
-            }
-        }
-    }
-
-    pub(super) fn attach_background_context_menu(&mut self, resp: &egui::Response) {
-        let in_folder = self.search_tabs[self.active_search_tab]
-            .current_folder()
-            .map(|s| s.to_string());
-        let has_clip = self.clipboard_holds_files();
-
-        let mut new_view: Option<ViewMode> = None;
-        let mut toggle_checkboxes = false;
-        let mut new_sort: Option<ColumnId> = None;
-        let mut new_sort_order: Option<SortOrder> = None;
-        let mut new_group: Option<GroupBy> = None;
-        let mut do_refresh = false;
-        let mut do_paste: Option<String> = None;
-        let mut do_new_folder = false;
-        let mut do_new_txt = false;
-        let mut do_pin: Option<String> = None;
-        let mut do_scan: Option<String> = None;
-        let mut do_win_exp: Option<String> = None;
-        let mut do_ps: Option<String> = None;
-        let mut do_win_menu: Option<String> = None;
-        let mut do_toggle_own: Option<String> = None;
-
-        resp.context_menu(|ui| {
-            theme::menu_look(ui);
-            let mut own = |ui: &mut egui::Ui| {
-                ui.menu_button("👁 View", |ui| {
-                    theme::menu_look(ui);
-                    for vm in ViewMode::ALL {
-                        if ui
-                            .selectable_label(self.config.view_mode == vm, vm.label())
-                            .clicked()
-                        {
-                            new_view = Some(vm);
-                            ui.close_menu();
-                        }
-                    }
-                    ui.separator();
-                    let mut cb = self.config.show_item_checkboxes;
-                    if ui.checkbox(&mut cb, "Item check boxes").changed() {
-                        toggle_checkboxes = true;
-                        ui.close_menu();
-                    }
-                    if let Some(ref dir) = in_folder {
-                        ui.separator();
-                        if ui
-                            .selectable_label(has_own_view(ui.ctx(), dir), "Own view for this folder")
-                            .on_hover_text("On: this folder keeps its own view. Off: it uses the universal view, like every folder.")
-                            .clicked()
-                        {
-                            do_toggle_own = Some(dir.clone());
-                            ui.close_menu();
-                        }
-                    }
-                });
-                ui.menu_button("↕ Sort by", |ui| {
-                    theme::menu_look(ui);
-                    let cur_sort = self.search_tabs[self.active_search_tab].query.sort_field;
-                    let cur_order = self.search_tabs[self.active_search_tab].query.sort_order;
-                    for sf in ColumnId::ALL {
-                        if ui.selectable_label(cur_sort == sf, sf.label()).clicked() {
-                            new_sort = Some(sf);
-                            ui.close_menu();
-                        }
-                    }
-                    ui.separator();
-                    if ui
-                        .selectable_label(cur_order == SortOrder::Asc, "↑ Ascending")
-                        .clicked()
-                    {
-                        new_sort_order = Some(SortOrder::Asc);
-                        ui.close_menu();
-                    }
-                    if ui
-                        .selectable_label(cur_order == SortOrder::Desc, "↓ Descending")
-                        .clicked()
-                    {
-                        new_sort_order = Some(SortOrder::Desc);
-                        ui.close_menu();
-                    }
-                });
-                ui.menu_button("🗂 Group by", |ui| {
-                    theme::menu_look(ui);
-                    for gb in GroupBy::ALL {
-                        if ui
-                            .selectable_label(self.config.group_by == gb, gb.label())
-                            .clicked()
-                        {
-                            new_group = Some(gb);
-                            ui.close_menu();
-                        }
-                    }
-                });
-                if ui.button("⟳ Refresh (F5)").clicked() {
-                    do_refresh = true;
-                    ui.close_menu();
-                }
-
-                if let Some(ref dir) = in_folder {
-                    ui.separator();
-                    if ui
-                        .add_enabled(has_clip, egui::Button::new("📌 Paste (Ctrl+V)"))
-                        .clicked()
-                    {
-                        do_paste = Some(dir.clone());
-                        ui.close_menu();
-                    }
-                    ui.menu_button("➕ New", |ui| {
-                        theme::menu_look(ui);
-                        if ui.button("📁 Folder (Ctrl+Shift+N)").clicked() {
-                            do_new_folder = true;
-                            ui.close_menu();
-                        }
-                        if ui.button("📄 Text Document").clicked() {
-                            do_new_txt = true;
-                            ui.close_menu();
-                        }
-                    });
-                    ui.separator();
-                    if ui.button("📌 Pin Folder to Quick Access").clicked() {
-                        do_pin = Some(dir.clone());
-                        ui.close_menu();
-                    }
-                    if ui.button("🔄 Scan Folder in Hanap").clicked() {
-                        do_scan = Some(dir.clone());
-                        ui.close_menu();
-                    }
-                    if ui.button("📂 Open in Windows Explorer").clicked() {
-                        do_win_exp = Some(dir.clone());
-                        ui.close_menu();
-                    }
-                    if ui.button("💻 Open PowerShell Here").clicked() {
-                        do_ps = Some(dir.clone());
-                        ui.close_menu();
-                    }
-                    if cfg!(windows) && ui.button("⋯ More Windows options").clicked() {
-                        do_win_menu = Some(dir.clone());
-                        ui.close_menu();
-                    }
-                }
-            };
-            match in_folder.clone() {
-                Some(dir) => with_windows_items(ui, Target::Background(dir), Have::Background, own),
-                None => own(ui),
-            }
-        });
-
-        if let Some(vm) = new_view {
-            self.config.view_mode = vm;
-            let _ = self.config.save();
-        }
-        if let Some(dir) = do_toggle_own {
-            self.toggle_own_view(&dir);
-        }
-        if toggle_checkboxes {
-            self.config.show_item_checkboxes = !self.config.show_item_checkboxes;
-            let _ = self.config.save();
-        }
-        if let Some(sf) = new_sort {
-            self.toggle_sort_column(sf);
-        }
-        if let Some(ord) = new_sort_order {
-            let tab = &mut self.search_tabs[self.active_search_tab];
-            tab.query.sort_order = ord;
-            tab.dirty = true;
-        }
-        if let Some(gb) = new_group {
-            self.config.group_by = gb;
-            let _ = self.config.save();
-        }
-        if do_refresh {
-            self.request_drives();
-            self.tree_children_cache.clear();
-            self.folder_sizes.invalidate();
-            self.invalidate_covers();
-            self.refresh_active_tab();
-        }
-        if let Some(dir) = do_paste {
-            let ctx_copy = resp.ctx.clone();
-            self.handle_item_actions(&ctx_copy, vec![ItemAction::PasteInto(dir)]);
-        }
-        if do_new_folder {
-            self.create_folder_in_active_dir();
-        }
-        if do_new_txt {
-            self.create_text_file_in_active_dir();
-        }
-        if let Some(dir) = do_pin {
-            let ctx_copy = resp.ctx.clone();
-            self.handle_item_actions(&ctx_copy, vec![ItemAction::PinFolder(dir)]);
-        }
-        if let Some(dir) = do_scan {
-            self.trigger_scan_drive(dir);
-        }
-        if let Some(dir) = do_win_exp {
-            if let Err(e) = open_in_explorer(&dir) {
-                self.status_line = e;
-            }
-        }
-        if let Some(dir) = do_win_menu {
-            self.show_windows_background_menu(dir);
-        }
-        if let Some(dir) = do_ps {
-            if let Err(e) = open_terminal_here(&dir) {
-                self.status_line = e;
-            }
         }
     }
 }

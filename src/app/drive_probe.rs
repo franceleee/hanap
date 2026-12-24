@@ -1,10 +1,9 @@
-//! [Claude] 1.0.23: headless checks of the drive menu and the Windows items column. The drives
-//! here are made up, and nothing chosen reaches Windows.
+//! Headless checks of the right-click menu and the drive commands. The drives here are made up;
+//! menus are asked for but not shown, and nothing chosen reaches Windows.
 
 use super::rename_probe::{find_texts, Sim};
-use super::windows_items::share_shell_menu;
 use super::*;
-use crate::shell_menu::{MenuItem, Target};
+use crate::shell_menu::{Extra, Picked, Popup, Target};
 use crate::win_fs::DriveKind;
 
 fn drive(letter: char, name: &str, kind: DriveKind) -> DriveInfo {
@@ -19,25 +18,6 @@ fn drive(letter: char, name: &str, kind: DriveKind) -> DriveInfo {
         can_eject: kind == DriveKind::Removable,
         no_media: false,
     }
-}
-
-fn item(text: &str, children: Vec<MenuItem>) -> MenuItem {
-    MenuItem { text: text.into(), icon: None, enabled: true, checked: false, separator: false, id: 1, children }
-}
-
-/// Texts whose whole line is really on screen, not scrolled or cut away.
-fn visible(out: &egui::FullOutput) -> Vec<String> {
-    out.shapes
-        .iter()
-        .filter_map(|c| match &c.shape {
-            egui::Shape::Text(t) => {
-                let r = t.galley.rect.translate(t.pos.to_vec2());
-                (c.clip_rect.top() <= r.top() + 2.0 && c.clip_rect.bottom() >= r.bottom() - 2.0)
-                    .then(|| t.galley.text().trim().to_string())
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 fn names(out: &egui::FullOutput) -> Vec<String> {
@@ -55,23 +35,76 @@ fn made_up_drives() -> Vec<DriveInfo> {
     vec![drive('C', "System", DriveKind::Fixed), drive('Q', "Stick", DriveKind::Removable)]
 }
 
-/// Right-clicks every place on screen that names the drive; each must open the full drive menu.
+/// Right-clicks every place on screen that names the drive; each must open the drive's menu.
 fn check_all(sim: &mut Sim, label: &str, wanted: &str, at_least: usize) {
     let out = settle(sim);
     let places: Vec<egui::Rect> =
         find_texts(&out).into_iter().filter(|(t, _)| t.contains(wanted)).map(|(_, r)| r).collect();
     assert!(places.len() >= at_least, "[{label}] {wanted} shown {} times", places.len());
     for place in places {
-        let at = place.left_center() + egui::vec2(6.0, 0.0);
-        sim.right_click(at);
-        let shown = visible(&settle(sim));
-        for need in ["⏏ Eject", "💽 Format…", "✏ Rename… (F2)", "ℹ Properties (Alt+Enter)", "📋 Copy"] {
-            assert!(shown.iter().any(|t| t == need), "[{label}] no {need} at {place:?}: {shown:?}");
-        }
-        sim.press_key(egui::Key::Escape);
-        sim.left_click(egui::pos2(690.0, 855.0));
+        sim.app.shell_menu.forget_asked();
+        sim.right_click(place.left_center() + egui::vec2(6.0, 0.0));
         settle(sim);
+        let asked = sim.app.shell_menu.last_asked().unwrap_or_else(|| panic!("[{label}] no menu at {place:?}"));
+        assert!(matches!(&asked.target, Some(Target::Items(p)) if p == &["Q:\\"]), "[{label}] {:?}", asked.target);
+        assert!(asked.can_rename);
     }
+}
+
+fn pick_of(lines: &[Extra], name: &str) -> u32 {
+    lines
+        .iter()
+        .find_map(|l| match l {
+            Extra::Item { text, pick, .. } if text == name => Some(*pick),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no {name}: {lines:?}"))
+}
+
+fn right_click_on(sim: &mut Sim, name: &str) -> Popup {
+    let out = settle(sim);
+    let place = find_texts(&out).into_iter().find(|(t, _)| t.contains(name)).unwrap().1;
+    sim.app.shell_menu.forget_asked();
+    sim.right_click(place.left_center() + egui::vec2(4.0, 0.0));
+    settle(sim);
+    sim.app.shell_menu.last_asked().expect("a menu")
+}
+
+/// Right-click selects what is under the pointer, keeps a selection it is part of, and what is
+/// chosen in the menu is carried out.
+#[test]
+fn right_click_selects_and_runs() {
+    let mut sim = Sim::new("rightclick");
+    let path = sim.app.search_tabs[0].results.iter().find(|r| r.name.contains("beta_video")).unwrap().path.clone();
+    let ctx = sim.ctx.clone();
+
+    let asked = right_click_on(&mut sim, "beta_video");
+    assert!(matches!(&asked.target, Some(Target::Items(p)) if *p == [path.clone()]));
+    assert!(sim.app.search_tabs[0].selected_paths.contains(&path));
+    pick_of(&asked.hanap, "Copy name");
+
+    let all: Vec<String> = sim.app.search_tabs[0].results.iter().map(|r| r.path.clone()).collect();
+    assert!(all.len() > 1);
+    sim.app.search_tabs[0].selected_paths = all.iter().cloned().collect();
+    let asked = right_click_on(&mut sim, "beta_video");
+    assert!(matches!(&asked.target, Some(Target::Items(p)) if p.len() == all.len() && p[0] == path));
+
+    let id = sim.app.open_menu.as_ref().unwrap().id();
+    sim.app.on_menu_picked(&ctx, id + 100, Picked::Verb("rename".into()));
+    assert!(sim.app.inline_rename.is_none(), "the answer of another menu");
+    sim.app.on_menu_picked(&ctx, id, Picked::Verb("rename".into()));
+    assert_eq!(sim.app.inline_rename.as_ref().map(|r| r.0.clone()), Some(path));
+    sim.app.inline_rename = None;
+
+    // Empty space: the views are Hanap's own.
+    sim.app.show_background_menu();
+    let asked = sim.app.shell_menu.last_asked().unwrap();
+    assert!(matches!(asked.target, Some(Target::Background(_))));
+    let Extra::Sub { text, items } = &asked.top[0] else { panic!("{:?}", asked.top) };
+    assert_eq!(text, "View");
+    let id = sim.app.open_menu.as_ref().unwrap().id();
+    sim.app.on_menu_picked(&ctx, id, Picked::Own(pick_of(items, ViewMode::Details.label())));
+    assert_eq!(sim.app.config.view_mode, ViewMode::Details);
 }
 
 #[test]
@@ -153,96 +186,24 @@ fn eject_says_how_it_went() {
     assert!(!shown.iter().any(|t| t == "Drive not ready"));
 }
 
-/// The second column shows what Windows offers, beside Hanap's items, without moving them.
-#[test]
-fn windows_items_show_beside_hanaps() {
-    let mut sim = Sim::new("winitems");
-    let menu = sim.app.shell_menu.clone();
-    share_shell_menu(&sim.ctx, &menu);
-    let rec = sim.app.search_tabs[0].results.iter().find(|r| r.name.contains("beta_video")).unwrap().clone();
-    let target = Target::Items(vec![rec.path.clone()]);
-    let items = vec![item("Count frames", vec![]), item("MediaInfo", vec![]), item("Send to", vec![item("Desktop", vec![])])];
-    menu.set_items_for_test(target, items);
-    let out = settle(&mut sim);
-    let place = find_texts(&out).into_iter().find(|(t, _)| t.contains("beta_video")).unwrap().1;
-    sim.right_click(place.left_center() + egui::vec2(4.0, 0.0));
-    let out = settle(&mut sim);
-    let seen = visible(&out);
-    for need in ["▶ Open", "✏ Rename (F2)", "⋯ More Windows options", "Count frames", "MediaInfo", "Send to"] {
-        assert!(seen.iter().any(|t| t == need), "{need} is cut off: {seen:?}");
-    }
-    let shown: Vec<_> = find_texts(&out).into_iter().map(|(t, r)| (t.trim().to_string(), r)).collect();
-    let at = |name: &str| shown.iter().find(|(t, _)| t == name).unwrap_or_else(|| panic!("no {name}: {shown:?}")).1;
-    let (open, count) = (at("▶ Open"), at("Count frames"));
-    assert!(count.left() > open.right(), "beside, not over: {open:?} {count:?}");
-    at("MediaInfo");
-    // Every item is inside the window.
-    for (t, r) in &shown {
-        if ["Send to", "⋯ More Windows options", "Count frames"].contains(&t.as_str()) {
-            assert!(r.bottom() < 860.0 && r.right() < 1380.0, "{t} is cut off: {r:?}");
-        }
-    }
-}
-
-/// Pictures of the menus with this PC's real Windows items (target/test-tmp/menus).
-/// Run: HANAP_MENU_FILE=<a sample file> cargo test menu_pictures -- --ignored
+/// Pictures of the window at several sizes, in HANAP_MENU_OUT.
 #[test]
 #[ignore]
-fn menu_pictures() {
-    let file = std::env::var("HANAP_MENU_FILE").expect("set HANAP_MENU_FILE");
+fn layout_pictures() {
     let shots = std::env::var("HANAP_MENU_OUT").expect("set HANAP_MENU_OUT");
-    let mut sim = Sim::new("menupics");
-    // HANAP_MENU_SCHEME: a colour scheme by its name in the settings file, such as Light.
-    if let Ok(name) = std::env::var("HANAP_MENU_SCHEME") {
-        sim.app.config.appearance.scheme = serde_json::from_value(name.into()).unwrap();
-        theme::apply_appearance(&sim.ctx, &sim.app.config.appearance, sim.app.config.ui_font_size);
-    }
+    let mut sim = Sim::new("layoutpics");
+    sim.app.system_drives = made_up_drives();
     let mut canvas = super::appearance_probe::Canvas::new();
-    // The font picture was already handed out while Sim warmed up: ask for all of it again.
     sim.ctx.set_pixels_per_point(1.25);
     sim.ctx.set_pixels_per_point(1.0);
-    share_shell_menu(&sim.ctx, &sim.app.shell_menu.clone());
-    let folder = parent_of_path(&normalize_windows_path(&file)).unwrap();
-    let name = Path::new(&file).file_name().unwrap().to_string_lossy().to_string();
-    for (shot, loc, wanted) in [
-        ("file", TabLocation::Folder(folder.clone()), name.as_str()),
-        ("folder", TabLocation::Folder(folder), "sub"),
-        ("drive", TabLocation::ThisPc, "(C:)"),
-    ] {
-        sim.app.navigate_active_tab(loc, true);
-        for _ in 0..10 {
+    for (w, h) in [(1120.0, 680.0), (760.0, 520.0), (420.0, 320.0)] {
+        sim.size = egui::vec2(w, h);
+        let mut img = None;
+        for _ in 0..12 {
             let out = sim.step(vec![]);
-            canvas.draw(&sim.ctx, out);
+            img = Some(canvas.draw(&sim.ctx, out));
             std::thread::sleep(Duration::from_millis(30));
         }
-        let out = sim.step(vec![]);
-        let place = find_texts(&out).into_iter().find(|(t, r)| t.contains(wanted) && r.left() < 900.0).unwrap().1;
-        canvas.draw(&sim.ctx, out);
-        let at = place.left_center() + egui::vec2(4.0, 0.0);
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Secondary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        for ev in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
-            let out = sim.step(ev);
-            canvas.draw(&sim.ctx, out);
-        }
-        let started = Instant::now();
-        let mut img = None;
-        while started.elapsed() < Duration::from_secs(8) {
-            let out = sim.step_dt(0.2, vec![]);
-            let ready = !names(&out).iter().any(|t| t == "Loading…");
-            img = Some(canvas.draw(&sim.ctx, out));
-            if ready && started.elapsed() > Duration::from_millis(1500) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(40));
-        }
-        println!("{shot}: {} ms", started.elapsed().as_millis());
-        img.unwrap().save(Path::new(&shots).join(format!("{shot}.png"))).unwrap();
-        sim.press_key(egui::Key::Escape);
-        sim.left_click(egui::pos2(690.0, 855.0));
+        img.unwrap().save(Path::new(&shots).join(format!("layout_{w}.png"))).unwrap();
     }
 }

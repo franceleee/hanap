@@ -414,9 +414,7 @@ impl HanapApp {
                                     );
                                 }
                                 if let PaletteAction::Navigate(TabLocation::Folder(p)) = &entry.action {
-                                    if crate::win_fs::is_drive_root(p) {
-                                        self.drive_windows_menu_on_right_click(&r, p);
-                                    }
+                                    folder_menu(&r, p, &self.drive_cmds);
                                 }
                                 if r.clicked() {
                                     chosen_idx = Some(i);

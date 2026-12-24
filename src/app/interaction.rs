@@ -209,7 +209,7 @@ impl HanapApp {
         scroll_bg: Option<egui::Response>,
     ) {
         if let Some(ref bg) = scroll_bg {
-            if bg.drag_started()
+            if bg.drag_started_by(egui::PointerButton::Primary)
                 && self.dragging_paths.is_none()
                 && !ctx.input(|i| i.modifiers.alt)
             {
@@ -224,7 +224,10 @@ impl HanapApp {
                 tab.primary_selected = None;
                 tab.selection_anchor = None;
             }
-            self.attach_background_context_menu(bg);
+            if right_clicked(bg) {
+                self.select_none_active();
+                self.show_background_menu();
+            }
         }
 
         if let Some(start) = self.marquee_start {
@@ -400,10 +403,13 @@ impl HanapApp {
         if !single && resp.double_clicked() {
             actions.push(ItemAction::Open(rec.clone()));
         }
+        if right_clicked(resp) {
+            actions.push(ItemAction::ShowMenu(rec.clone()));
+        }
         if resp.middle_clicked() && rec.is_dir {
             actions.push(ItemAction::OpenFolderInNewTab(rec.path.clone()));
         }
-        if resp.drag_started() && self.dragging_paths.is_none() {
+        if resp.drag_started_by(egui::PointerButton::Primary) && self.dragging_paths.is_none() {
             let tab = &self.search_tabs[self.active_search_tab];
             let paths = if tab.selected_paths.contains(&rec.path) {
                 tab.selected_paths.iter().cloned().collect()

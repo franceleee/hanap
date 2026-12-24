@@ -1,10 +1,27 @@
 //! Seeker top chrome: tabs, navigation/address/search bar, compact active filter pills, and single-line icon toolbar.
 
 use super::*;
-use super::windows_items::with_windows_items;
-use crate::shell_menu::{Have, Target};
-use crate::win_fs::is_drive_root;
 use crate::ui_icons::{self, Icon};
+
+/// How many of the first names do not fit in `room`. The last one always stays.
+fn hidden_crumbs(widths: &[f32], room: f32) -> usize {
+    let mut used: f32 = widths.iter().sum();
+    let mut hidden = 0;
+    while hidden + 1 < widths.len() && used + if hidden > 0 { 20.0 } else { 0.0 } > room {
+        used -= widths[hidden];
+        hidden += 1;
+    }
+    hidden
+}
+
+#[test]
+fn long_paths_keep_their_end() {
+    assert_eq!(hidden_crumbs(&[50.0, 50.0, 50.0], 150.0), 0);
+    assert_eq!(hidden_crumbs(&[50.0, 50.0, 50.0], 149.0), 1);
+    assert_eq!(hidden_crumbs(&[50.0, 50.0, 50.0], 100.0), 2);
+    assert_eq!(hidden_crumbs(&[50.0, 50.0, 900.0], 100.0), 2);
+    assert_eq!(hidden_crumbs(&[900.0], 100.0), 0);
+}
 
 impl HanapApp {
     pub(super) fn ui_explorer_top_chrome(&mut self, ui: &mut egui::Ui) {
@@ -108,9 +125,11 @@ impl HanapApp {
                 do_refresh = true;
             }
 
-            let total_rem = ui.available_width().max(260.0);
-            let search_w = (total_rem * 0.30).clamp(160.0, 310.0);
-            let addr_w = (total_rem - search_w - 72.0).max(160.0);
+            // The row always fits: the address and search boxes share what is left after the
+            // Clear and Filter buttons.
+            let total_rem = ui.available_width() - 84.0;
+            let search_w = (total_rem * 0.30).clamp(90.0, 310.0);
+            let addr_w = (total_rem - search_w).max(80.0);
 
             // Address Bar (Editable TextEdit with Autocomplete OR Clickable Breadcrumbs + Dropdowns)
             let show_hidden = self.config.show_hidden_files;
@@ -195,34 +214,70 @@ impl HanapApp {
                 let loc_snapshot = self.search_tabs[self.active_search_tab].location.clone();
                 let mut activate_edit = false;
 
-                egui::Frame::none()
-                    .fill(theme::bg_base())
-                    .stroke(egui::Stroke::new(1.0_f32, theme::border_subtle()))
-                    .rounding(0.0)
-                    .inner_margin(egui::Margin::symmetric(6.0, 3.0))
-                    .show(ui, |ui| {
-                        ui.set_min_width(addr_w);
-                        ui.set_max_width(addr_w);
-                        ui.horizontal(|ui| {
+                let segs = match &loc_snapshot {
+                    TabLocation::Folder(p) => path_breadcrumbs(p),
+                    _ => Vec::new(),
+                };
+                // Like Windows: when the path is too long the first folders go behind «.
+                let widths: Vec<f32> = std::iter::once("This PC")
+                    .chain(segs.iter().map(|(name, _)| name.as_str()))
+                    .map(|name| {
+                        let font = egui::TextStyle::Button.resolve(ui.style());
+                        ui.painter().layout_no_wrap(name.to_string(), font, Color32::WHITE).size().x + 14.0
+                    })
+                    .collect();
+                let hidden = hidden_crumbs(&widths, addr_w - 24.0);
+
+                let bar_h = ui.spacing().interact_size.y + 6.0;
+                let (bar, _) = ui.allocate_exact_size(Vec2::new(addr_w + 12.0, bar_h), egui::Sense::hover());
+                let stroke = egui::Stroke::new(1.0_f32, theme::border_subtle());
+                ui.painter().rect(bar, 0.0, theme::bg_base(), stroke);
+                let inner = bar.shrink2(Vec2::new(6.0, 3.0));
+                let mut bar_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(inner)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                bar_ui.set_clip_rect(bar.intersect(ui.clip_rect()));
+                {
+                    let ui = &mut bar_ui;
+                    {
+                        {
                             ui.spacing_mut().item_spacing.x = 2.0;
-                            if ui
-                                .add(egui::Button::new("This PC").frame(false))
-                                .clicked()
-                            {
+                            if hidden > 0 {
+                                ui.scope(|ui| {
+                                    ui.visuals_mut().button_frame = false;
+                                    ui.menu_button("«", |ui| {
+                                        theme::menu_look(ui);
+                                        for (name, path) in segs[..hidden - 1].iter().rev() {
+                                            if ui.button(name).clicked() {
+                                                nav_crumb = Some(TabLocation::Folder(path.clone()));
+                                                ui.close_menu();
+                                            }
+                                        }
+                                        if ui.button("This PC").clicked() {
+                                            nav_crumb = Some(TabLocation::ThisPc);
+                                            ui.close_menu();
+                                        }
+                                    });
+                                });
+                            } else if ui.add(egui::Button::new("This PC").frame(false)).clicked() {
                                 nav_crumb = Some(TabLocation::ThisPc);
                             }
 
                             // Chevron dropdown right after This PC showing all drives
+                            if hidden == 0 {
                             ui_icons::crumb_arrow(ui, |ui| {
                                 for drv in &sys_drives_snap {
                                     let row = ui.button(drv.display_name());
-                                    self.drive_windows_menu_on_right_click(&row, &drv.root_path);
+                                    folder_menu(&row, &drv.root_path, &self.drive_cmds);
                                     if row.clicked() {
                                         nav_crumb = Some(TabLocation::Folder(drv.root_path.clone()));
                                         ui.close_menu();
                                     }
                                 }
                             });
+                            }
 
                             match &loc_snapshot {
                                 TabLocation::ThisPc => {}
@@ -232,8 +287,8 @@ impl HanapApp {
                                             .color(theme::accent_soft()),
                                     );
                                 }
-                                TabLocation::Folder(p) => {
-                                    for (seg_name, seg_path) in path_breadcrumbs(p) {
+                                TabLocation::Folder(_) => {
+                                    for (seg_name, seg_path) in segs.iter().skip(hidden.saturating_sub(1)).cloned() {
                                         let btn_resp = ui
                                             .add(egui::Button::new(seg_name).frame(false))
                                             .on_hover_text(&seg_path);
@@ -245,24 +300,7 @@ impl HanapApp {
                                                 egui::Stroke::new(1.0_f32, theme::accent()),
                                             );
                                         }
-                                        if is_drive_root(&seg_path) {
-                                            self.drive_menu(&btn_resp, &seg_path);
-                                        } else {
-                                            btn_resp.context_menu(|ui| {
-                                                theme::menu_look(ui);
-                                                let target = Target::Items(vec![seg_path.clone()]);
-                                                with_windows_items(ui, target, Have::ShortMenu, |ui| {
-                                                    if ui.button("Open").clicked() {
-                                                        nav_crumb = Some(TabLocation::Folder(seg_path.clone()));
-                                                        ui.close_menu();
-                                                    }
-                                                    if ui.button("Open in New Tab").clicked() {
-                                                        new_tab_crumb = Some(TabLocation::Folder(seg_path.clone()));
-                                                        ui.close_menu();
-                                                    }
-                                                });
-                                            });
-                                        }
+                                        folder_menu(&btn_resp, &seg_path, &self.drive_cmds);
                                         if btn_resp.clicked() {
                                             nav_crumb = Some(TabLocation::Folder(seg_path.clone()));
                                         }
@@ -334,8 +372,9 @@ impl HanapApp {
                             {
                                 activate_edit = true;
                             }
-                        });
-                    });
+                        }
+                    }
+                }
 
                 if activate_edit {
                     let tab = &mut self.search_tabs[self.active_search_tab];
@@ -824,7 +863,7 @@ impl HanapApp {
                 if ui_icons::toggle_button(
                     ui,
                     Icon::PreviewPane,
-                    "Toggle Preview section (Alt+P)",
+                    "Preview pane (Alt+P)",
                     true,
                     self.config.show_preview_pane,
                 )
@@ -836,7 +875,7 @@ impl HanapApp {
                 if ui_icons::toggle_button(
                     ui,
                     Icon::NavPane,
-                    "Toggle Navigation sections (Quick Access & This PC)",
+                    "Navigation pane (Quick Access & This PC)",
                     true,
                     self.config.show_nav_pane,
                 )

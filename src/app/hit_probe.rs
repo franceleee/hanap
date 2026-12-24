@@ -64,7 +64,12 @@ pub(super) fn probe(ctx: &egui::Context, app: &mut HanapApp, label: &str) -> Pro
             if hit.map(|h| h.id) != Some(w.id) {
                 // Fine when a smaller widget sits on top of this one (a button on a row).
                 let covered = hit.is_some_and(|h| h.interact_rect.contains(p) && r.contains_rect(h.interact_rect));
-                if !covered {
+                // The scroll bar lies over the last two pixels of a row, as wide as the list.
+                let scroll_bar = hit.is_some_and(|h| {
+                    let bar = h.interact_rect;
+                    bar.contains(p) && bar.width() <= 2.5 && bar.height() > 100.0 && (bar.right() - r.right()).abs() < 0.5
+                });
+                if !covered && !scroll_bar {
                     rep.inside_missed.push(format!(
                         "[{label}] {name} of {:?} {:?} -> {}",
                         r,

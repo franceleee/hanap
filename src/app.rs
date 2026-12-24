@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use egui::{Color32, Context, RichText, TextureHandle, Vec2};
 use walkdir::WalkDir;
 
@@ -26,6 +27,7 @@ use crate::scanner::{scan_drive_in_background, start_live_watcher};
 use crate::theme;
 use crate::thumbs::ThumbLoader;
 use crate::window_memory::{LastSession, SavedWindow, WindowMemory};
+use crate::window_place::WindowPlace;
 use crate::util::{
     classify_extension, extract_drive_label, format_bytes, format_duration, format_resolution,
     format_timestamp, group_label_for, install_default_file_manager, install_windows_context_menu,
@@ -37,11 +39,11 @@ use crate::video::{
     check_ffmpeg_available, probe_pending_videos_in_background, probe_single_video_in_background,
 };
 use crate::win_fs::{
-    autocomplete_folder_paths, compress_to_zip_in_background, create_new_folder,
-    create_new_text_file, create_shortcut_in_dir, detect_transfer_conflicts,
-    extract_zip_in_background, friendly_type_label, get_clipboard_files, get_known_folders,
+    autocomplete_folder_paths, create_new_folder,
+    detect_transfer_conflicts,
+    friendly_type_label, get_clipboard_files, get_known_folders,
     is_hidden_or_system, is_text_previewable, list_subdirectories, list_system_drives, natural_cmp,
-    normalize_windows_path, open_properties_dialog, open_terminal_here, open_with_dialog,
+    normalize_windows_path, open_properties_dialog, open_with_dialog,
     parent_of_path, path_breadcrumbs, permanent_delete, read_directory_entries, read_text_preview,
     rename_entry, run_file_transfer_in_background, set_clipboard_files, watch_single_folder,
     clear_clipboard, clipboard_has_files, clipboard_prefers_move, clipboard_sequence,
@@ -65,9 +67,8 @@ mod sql_tab;
 mod settings_tab;
 mod live_search;
 mod columns;
-mod item_menu;
+mod right_click;
 mod drive_menu;
-mod windows_items;
 mod folder_views;
 mod folder_covers;
 mod shared_settings;
@@ -89,7 +90,7 @@ mod perf;
 use live_search::*;
 use loader::*;
 use columns::*;
-use item_menu::*;
+use right_click::*;
 use folder_views::has_own_view;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +114,16 @@ enum UndoOp {
     Rename { old_path: String, new_path: String },
     Move { pairs: Vec<(String, String)> },
     NewFolder { path: String },
+}
+
+impl UndoOp {
+    fn name(&self) -> &'static str {
+        match self {
+            UndoOp::Rename { .. } => "Rename",
+            UndoOp::Move { .. } => "Move",
+            UndoOp::NewFolder { .. } => "New Folder",
+        }
+    }
 }
 
 struct PendingTransferConflict {
@@ -284,9 +295,8 @@ enum ItemAction {
     CopyFiles(Vec<String>),
     CutFiles(Vec<String>),
     PasteInto(String),
-    CompressZip(Vec<String>),
-    ExtractZip(String),
-    CreateShortcut(String),
+    /// Go to the folder of a search result, in this tab.
+    OpenFileLocation(String),
     BeginRename(FileRecord),
     PinFolder(String),
     UnpinFolder(String),
@@ -301,8 +311,8 @@ enum ItemAction {
     SetFolderCover { folder: String, picture: String },
     /// Let the folder pick its cover by itself again.
     ClearFolderCover(String),
-    /// The clicked item first, then the rest of the selection.
-    WindowsMenu(Vec<String>),
+    /// Right-click on an item.
+    ShowMenu(FileRecord),
 }
 
 struct StarterQuery {
@@ -437,6 +447,10 @@ pub struct HanapApp {
     dup_exclude_input: String,
     #[cfg(windows)]
     shell_menu: crate::shell_menu::ShellMenu,
+    /// The right-click menu on screen: what its Hanap lines do and what it is for.
+    open_menu: Option<OpenMenu>,
+    /// Where the items were in the last frame (Shift+F10 opens the menu there).
+    last_item_rects: Vec<(String, egui::Rect)>,
 
     // Duplicates state
     duplicate_groups: Vec<DuplicateGroup>,
@@ -503,6 +517,9 @@ pub struct HanapApp {
     shared_seen: (f32, bool, theme::Appearance),
     /// [Claude] 1.0.20: when Windows' colours were last read (Follow Windows).
     last_windows_colors_check: Instant,
+    /// Remembers the window's size and place. None in headless tests.
+    window_place: Option<WindowPlace>,
+    last_place_check: Instant,
     /// Appearance changed by a drag that is not saved yet (saved when the pointer is let go).
     appearance_unsaved: bool,
     /// Filter typed in the font drop-down.
@@ -528,6 +545,7 @@ impl HanapApp {
         let (memory, last) = WindowMemory::start(&crate::window_memory::dir_next_to(&AppConfig::config_file_path()));
         let opened_with_folder = initial_folder.as_deref().is_some_and(|f| !f.trim().is_empty());
         let mut others: Vec<SavedWindow> = Vec::new();
+        let others_open = last == LastSession::OthersRunning || restore.is_some();
         let reopen = match restore {
             Some(r) => Some(r),
             None if opened_with_folder || !config.reopen_last_tabs => None,
@@ -544,8 +562,14 @@ impl HanapApp {
         };
         let mut app = Self::with_config(&cc.egui_ctx, config, initial_folder, select_file, reopen);
         app.window_memory = Some(memory);
-        // Not in with_config: tests must not open Windows menus.
-        windows_items::share_shell_menu(&cc.egui_ctx, &app.shell_menu);
+        if let Ok(RawWindowHandle::Win32(handle)) = cc.window_handle().map(|h| h.as_raw()) {
+            let dir = crate::window_memory::dir_next_to(&AppConfig::config_file_path());
+            let (place, maximized) = WindowPlace::start(handle.hwnd.get(), &dir, others_open);
+            app.window_place = Some(place);
+            if maximized {
+                cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            }
+        }
         if let Err(e) = app.shell_menu.start() {
             app.status_line = e;
         }
@@ -669,6 +693,8 @@ impl HanapApp {
             next_tab_id,
             saved_tabs_key: (Vec::new(), 0),
             window_memory: None,
+            window_place: None,
+            last_place_check: Instant::now(),
             last_config_check: Instant::now(),
             shared_seen: (0.0, false, theme::Appearance::default()),
             last_windows_colors_check: Instant::now(),
@@ -739,6 +765,8 @@ impl HanapApp {
             dup_exclude_input: String::new(),
             #[cfg(windows)]
             shell_menu: crate::shell_menu::ShellMenu::new(bg_tx.clone(), egui_ctx.clone()),
+            open_menu: None,
+            last_item_rects: Vec::new(),
             duplicate_groups: Vec::new(),
             selected_dup_group: None,
             dup_scanning: false,
@@ -808,6 +836,14 @@ impl HanapApp {
     }
 
     /// Opens a separate Hanap window at the file's folder with the file selected.
+    /// Open in new window.
+    fn open_folder_in_new_window(&mut self, folder: &str) {
+        let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(folder).spawn());
+        if let Err(e) = started {
+            self.status_line = format!("Could not open a new Hanap window: {e}");
+        }
+    }
+
     fn open_in_new_hanap_window(&mut self, path: &str) {
         let name = Path::new(path)
             .file_name()
@@ -885,39 +921,6 @@ impl HanapApp {
             );
         }
     }
-
-    #[cfg(windows)]
-    fn show_windows_menu(&mut self, mut paths: Vec<String>) {
-        use crate::shell_menu::Target;
-        // Windows builds one menu per folder, so a selection spread across folders (search
-        // results) falls back to the clicked item.
-        let parent = paths.first().and_then(|p| parent_of_path(p));
-        let total = paths.len();
-        paths.retain(|p| parent_of_path(p) == parent);
-        if paths.len() != total {
-            paths.truncate(1);
-            self.status_line =
-                "Selected items are in different folders: Windows menu is for the clicked item only."
-                    .to_string();
-        }
-        if let Err(e) = self.shell_menu.show(Target::Items(paths)) {
-            self.status_line = e;
-        }
-    }
-
-    #[cfg(windows)]
-    fn show_windows_background_menu(&mut self, dir: String) {
-        let target = crate::shell_menu::Target::Background(dir);
-        if let Err(e) = self.shell_menu.show(target) {
-            self.status_line = e;
-        }
-    }
-
-    #[cfg(not(windows))]
-    fn show_windows_menu(&mut self, _paths: Vec<String>) {}
-
-    #[cfg(not(windows))]
-    fn show_windows_background_menu(&mut self, _dir: String) {}
 
     fn exclude_from_duplicates(&mut self, folder: &str) {
         let folder = normalize_windows_path(folder.trim().trim_matches('"'));
@@ -1041,7 +1044,8 @@ impl HanapApp {
         }
         self.frame_clock.mark("folder refresh");
 
-        self.frame_item_rects.clear();
+        self.last_item_rects = std::mem::take(&mut self.frame_item_rects);
+        note_right_press(ctx);
         if self.dragging_paths.is_some() {
             self.drop_target_folder = None;
         }
@@ -1177,11 +1181,13 @@ impl HanapApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    if crate::ui_icons::icon_row(
+                    let small = ui.available_width() < 640.0;
+                    if crate::ui_icons::tab_row(
                         ui,
                         crate::ui_icons::Icon::Folder,
                         "Seeker",
                         self.active_tab == ActiveTab::Explorer,
+                        small,
                     )
                     .clicked()
                     {
@@ -1192,41 +1198,45 @@ impl HanapApp {
                     } else {
                         format!("Duplicates ({})", self.duplicate_groups.len())
                     };
-                    if crate::ui_icons::icon_row(
+                    if crate::ui_icons::tab_row(
                         ui,
                         crate::ui_icons::Icon::Duplicates,
                         &dup_label,
                         self.active_tab == ActiveTab::Duplicates,
+                        small,
                     )
                     .clicked()
                     {
                         self.active_tab = ActiveTab::Duplicates;
                     }
-                    if crate::ui_icons::icon_row(
+                    if crate::ui_icons::tab_row(
                         ui,
                         crate::ui_icons::Icon::Sql,
                         "SQL Playground",
                         self.active_tab == ActiveTab::SqlPlayground,
+                        small,
                     )
                     .clicked()
                     {
                         self.active_tab = ActiveTab::SqlPlayground;
                     }
-                    if crate::ui_icons::icon_row(
+                    if crate::ui_icons::tab_row(
                         ui,
                         crate::ui_icons::Icon::Settings,
                         "Drives & Settings",
                         self.active_tab == ActiveTab::DrivesAndSettings,
+                        small,
                     )
                     .clicked()
                     {
                         self.active_tab = ActiveTab::DrivesAndSettings;
                     }
-                    if crate::ui_icons::icon_row(
+                    if crate::ui_icons::tab_row(
                         ui,
                         crate::ui_icons::Icon::Guide,
                         "Guide",
                         self.active_tab == ActiveTab::Guide,
+                        small,
                     )
                     .on_hover_text("Guide (F1)")
                     .clicked()
@@ -1259,50 +1269,6 @@ impl HanapApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if self.active_tab == ActiveTab::Explorer {
-                        let tab = &self.search_tabs[self.active_search_tab];
-                        let item_count = if tab.location == TabLocation::ThisPc && !tab.is_searching()
-                        {
-                            self.system_drives.len() + self.known_folders.len()
-                        } else {
-                            tab.results.len()
-                        };
-                        let sel_count = tab.selected_paths.len();
-                        let sel_bytes: i64 = tab
-                            .results
-                            .iter()
-                            .filter(|r| !r.is_dir && tab.selected_paths.contains(&r.path))
-                            .map(|r| r.size_bytes)
-                            .sum();
-                        let summary = if sel_count > 0 {
-                            if sel_bytes > 0 {
-                                format!(
-                                    "{} items  |  {} selected ({})",
-                                    item_count,
-                                    sel_count,
-                                    format_bytes(sel_bytes)
-                                )
-                            } else {
-                                format!("{} items  |  {} selected", item_count, sel_count)
-                            }
-                        } else {
-                            format!("{} items", item_count)
-                        };
-                        ui.label(RichText::new(summary).small().color(theme::text_secondary()))
-                            .on_hover_text(format!(
-                                "Indexed total: {} files | {} videos",
-                                self.total_files, self.total_videos
-                            ));
-                        ui.separator();
-                    }
-
-                    let status_resp = ui.label(
-                        RichText::new(&self.status_line)
-                            .small()
-                            .color(theme::text_secondary()),
-                    );
-                    crate::ui_icons::copy_menu(&status_resp, &[("message", &self.status_line)]);
-
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if self.active_tab == ActiveTab::Explorer {
                             let mut changed = false;
@@ -1370,6 +1336,52 @@ impl HanapApp {
                             ui.separator();
                             self.ui_preview_speed_picker(ui);
                         }
+
+                        // Last, in the room that is left, so a long message never runs into the buttons.
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            if self.active_tab == ActiveTab::Explorer {
+                                let tab = &self.search_tabs[self.active_search_tab];
+                                let item_count = if tab.location == TabLocation::ThisPc && !tab.is_searching()
+                                {
+                                    self.system_drives.len() + self.known_folders.len()
+                                } else {
+                                    tab.results.len()
+                                };
+                                let sel_count = tab.selected_paths.len();
+                                let sel_bytes: i64 = tab
+                                    .results
+                                    .iter()
+                                    .filter(|r| !r.is_dir && tab.selected_paths.contains(&r.path))
+                                    .map(|r| r.size_bytes)
+                                    .sum();
+                                let summary = if sel_count > 0 {
+                                    if sel_bytes > 0 {
+                                        format!(
+                                            "{} items  |  {} selected ({})",
+                                            item_count,
+                                            sel_count,
+                                            format_bytes(sel_bytes)
+                                        )
+                                    } else {
+                                        format!("{} items  |  {} selected", item_count, sel_count)
+                                    }
+                                } else {
+                                    format!("{} items", item_count)
+                                };
+                                ui.label(RichText::new(summary).small().color(theme::text_secondary()))
+                                    .on_hover_text(format!(
+                                        "Indexed total: {} files | {} videos",
+                                        self.total_files, self.total_videos
+                                    ));
+                                ui.separator();
+                            }
+
+                            let status_resp = ui.add(
+                                egui::Label::new(RichText::new(&self.status_line).small().color(theme::text_secondary()))
+                                    .truncate(),
+                            );
+                            crate::ui_icons::copy_menu(&status_resp, &[("message", &self.status_line)]);
+                        });
                     });
                 });
             });
@@ -1529,7 +1541,7 @@ impl HanapApp {
         if self.eject_busy.is_some() {
             self.ui_eject_busy_modal(ctx);
         }
-        self.run_drive_cmds(ctx);
+        self.run_drive_cmds();
 
         if let Some(note) = self.folder_sizes.end_frame() {
             self.status_line = note;
@@ -1551,16 +1563,22 @@ impl HanapApp {
             self.handle_explorer_shortcuts(ctx);
         }
 
-        // Single Right Side Panel (Preview, Quick Access, This PC — collapsible & reorderable)
-        if self.config.show_nav_pane || self.config.show_preview_pane {
-            egui::SidePanel::right("explorer_nav_pane")
+        // As in Windows 10: folders on the left, preview on the right.
+        // In a small window the files come first.
+        let width = ctx.screen_rect().width();
+        if self.config.show_nav_pane && width >= 520.0 {
+            egui::SidePanel::left("explorer_folders")
+                .resizable(true)
+                .default_width(230.0)
+                .width_range(140.0..=540.0)
+                .show(ctx, |ui| self.ui_nav_pane(ui, false));
+        }
+        if self.config.show_preview_pane && width >= 800.0 {
+            egui::SidePanel::right("explorer_preview")
                 .resizable(true)
                 .default_width(300.0)
-                .min_width(210.0)
-                .max_width(540.0)
-                .show(ctx, |ui| {
-                    self.ui_nav_pane(ui);
-                });
+                .width_range(210.0..=640.0)
+                .show(ctx, |ui| self.ui_nav_pane(ui, true));
         }
 
         egui::CentralPanel::default()
@@ -1622,7 +1640,9 @@ impl HanapApp {
                     ui.id().with("empty_folder_bg"),
                     egui::Sense::click(),
                 );
-                self.attach_background_context_menu(&bg_resp);
+                if right_clicked(&bg_resp) {
+                    self.show_background_menu();
+                }
 
                 ui.vertical_centered(|ui| {
                     ui.add_space(50.0);
@@ -1673,6 +1693,12 @@ impl HanapApp {
 impl eframe::App for HanapApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.frame_clock.begin();
+        if self.last_place_check.elapsed() > Duration::from_secs(1) || ctx.input(|i| i.viewport().close_requested()) {
+            self.last_place_check = Instant::now();
+            if let Some(place) = self.window_place.as_mut() {
+                place.save();
+            }
+        }
         self.update_frame(ctx);
         let (name, path) = self.header_location();
         let place = if path.is_empty() { name } else { path };

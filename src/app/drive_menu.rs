@@ -1,29 +1,18 @@
-//! [Claude] 1.0.23: the right-click menu of a drive, the same everywhere a drive is shown (This
-//! PC, the folder tree, Quick Access, the address bar, Preview and Drives & Settings).
+//! Drive commands: Eject, Rename and Properties, and what the right-click menu asks for while
+//! the rest of the app is borrowed. The menu itself is in right_click.rs.
 
-use std::cell::RefCell;
-
-use super::windows_items::with_windows_items;
 use super::*;
-use crate::shell_menu::{DriveAction, Have, Target};
-use crate::win_fs::{is_drive_root, is_windows_drive, DriveKind};
+use crate::shell_menu::DriveAction;
+use crate::win_fs::is_drive_root;
 
 /// Chosen in a drive menu, carried out at the end of the frame (menus are drawn while the rest
 /// of the app is borrowed).
 pub(super) enum DriveCmd {
-    Open(String),
-    OpenInNewTab(String),
-    OpenInExplorer(String),
-    PowerShell(String),
-    Pin(String),
-    Unpin(String),
-    Scan(String),
-    Paste(String),
-    CopyPath(String),
+    /// Right-click on a folder or drive that is not in the file list.
+    Menu(String),
     BeginRename(String),
     Properties(String),
     Windows(String, DriveAction),
-    WindowsMenu(String),
 }
 
 /// Name being typed for a drive.
@@ -33,90 +22,7 @@ pub(super) struct DriveRename {
     focus: bool,
 }
 
-/// `drives`: those plugged in now. A drive that is not among them only offers its saved index.
-pub(super) fn attach_drive_menu(
-    resp: &egui::Response,
-    root: &str,
-    drives: &[DriveInfo],
-    pinned: &[String],
-    cmds: &RefCell<Vec<DriveCmd>>,
-) {
-    resp.context_menu(|ui| {
-        theme::menu_look(ui);
-        let info = drives.iter().find(|d| d.root_path.eq_ignore_ascii_case(root));
-        let own = |ui: &mut egui::Ui| drive_items(ui, root, info, pinned, cmds);
-        if info.is_some() {
-            with_windows_items(ui, Target::Items(vec![root.to_string()]), Have::DriveMenu, own);
-        } else {
-            own(ui);
-        }
-    });
-}
-
-fn drive_items(
-    ui: &mut egui::Ui,
-    root: &str,
-    info: Option<&DriveInfo>,
-    pinned: &[String],
-    cmds: &RefCell<Vec<DriveCmd>>,
-) {
-    let r = || root.to_string();
-    let here = info.is_some();
-    let ready = info.is_some_and(|d| d.is_ready);
-    let item = |ui: &mut egui::Ui, enabled: bool, text: RichText, cmd: DriveCmd| {
-        if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
-            cmds.borrow_mut().push(cmd);
-            ui.close_menu();
-        }
-    };
-    item(ui, true, "▶ Open".into(), DriveCmd::Open(r()));
-    item(ui, true, "➕ Open in New Tab".into(), DriveCmd::OpenInNewTab(r()));
-    item(ui, here, "📂 Open in Windows Explorer".into(), DriveCmd::OpenInExplorer(r()));
-    item(ui, ready, "💻 Open PowerShell Here".into(), DriveCmd::PowerShell(r()));
-    ui.separator();
-    if pinned.iter().any(|p| p.eq_ignore_ascii_case(root)) {
-        item(ui, true, "📌 Unpin from Quick Access".into(), DriveCmd::Unpin(r()));
-    } else {
-        item(ui, true, "📌 Pin to Quick Access".into(), DriveCmd::Pin(r()));
-    }
-    item(ui, ready, "🔄 Scan in Hanap".into(), DriveCmd::Scan(r()));
-    ui.separator();
-    item(ui, ready && clipboard_has_files(), "📌 Paste".into(), DriveCmd::Paste(r()));
-    item(ui, here, "📋 Copy".into(), DriveCmd::Windows(r(), DriveAction::Copy));
-    item(ui, true, "📋 Copy Path".into(), DriveCmd::CopyPath(r()));
-    item(ui, here, "🔗 Create Shortcut".into(), DriveCmd::Windows(r(), DriveAction::CreateShortcut));
-    item(ui, ready, "✏ Rename… (F2)".into(), DriveCmd::BeginRename(r()));
-    ui.separator();
-    if info.is_some_and(|d| d.kind == DriveKind::Network) {
-        item(ui, true, "🌐 Disconnect".into(), DriveCmd::Windows(r(), DriveAction::Disconnect));
-    } else {
-        // An empty disc drive still opens its tray.
-        let can = info.is_some_and(|d| d.can_eject && (!d.no_media || d.kind == DriveKind::Optical));
-        item(ui, can, "⏏ Eject".into(), DriveCmd::Windows(r(), DriveAction::Eject));
-    }
-    let can_format = info.is_some_and(|d| d.kind != DriveKind::Network) && !is_windows_drive(root);
-    let format_text = RichText::new("💽 Format…").color(theme::danger());
-    item(ui, can_format, format_text, DriveCmd::Windows(r(), DriveAction::Format));
-    ui.separator();
-    item(ui, here, "ℹ Properties (Alt+Enter)".into(), DriveCmd::Properties(r()));
-    if cfg!(windows) {
-        item(ui, here, "⋯ More Windows options".into(), DriveCmd::WindowsMenu(r()));
-    }
-}
-
 impl HanapApp {
-    pub(super) fn drive_menu(&self, resp: &egui::Response, root: &str) {
-        attach_drive_menu(resp, root, &self.system_drives, &self.config.pinned_folders, &self.drive_cmds);
-    }
-
-    /// For drives listed inside another menu or in the Command Palette, where a second Hanap menu
-    /// cannot open: right-click shows Windows' own drive menu.
-    pub(super) fn drive_windows_menu_on_right_click(&self, resp: &egui::Response, root: &str) {
-        if resp.secondary_clicked() {
-            self.drive_cmds.borrow_mut().push(DriveCmd::WindowsMenu(root.to_string()));
-        }
-    }
-
     /// F2 and Alt+Enter on the drive selected in This PC.
     pub(super) fn drive_keys(&self, ui: &egui::Ui) {
         let Some(root) = self.selected_drive_root.as_ref().filter(|r| is_drive_root(r)) else {
@@ -136,38 +42,11 @@ impl HanapApp {
         }
     }
 
-    pub(super) fn run_drive_cmds(&mut self, ctx: &Context) {
+    pub(super) fn run_drive_cmds(&mut self) {
         for cmd in self.drive_cmds.take() {
             let done = match cmd {
-                DriveCmd::Open(root) => {
-                    self.active_tab = ActiveTab::Explorer;
-                    self.navigate_active_tab(TabLocation::Folder(root), true);
-                    Ok(())
-                }
-                DriveCmd::OpenInNewTab(root) => {
-                    self.open_new_explorer_tab(TabLocation::Folder(root));
-                    Ok(())
-                }
-                DriveCmd::OpenInExplorer(root) => open_in_explorer(&root),
-                DriveCmd::PowerShell(root) => open_terminal_here(&root),
-                DriveCmd::Pin(root) => {
-                    self.handle_item_actions(ctx, vec![ItemAction::PinFolder(root)]);
-                    Ok(())
-                }
-                DriveCmd::Unpin(root) => {
-                    self.handle_item_actions(ctx, vec![ItemAction::UnpinFolder(root)]);
-                    Ok(())
-                }
-                DriveCmd::Scan(root) => {
-                    self.trigger_scan_drive(root);
-                    Ok(())
-                }
-                DriveCmd::Paste(root) => {
-                    self.handle_item_actions(ctx, vec![ItemAction::PasteInto(root)]);
-                    Ok(())
-                }
-                DriveCmd::CopyPath(root) => {
-                    self.handle_item_actions(ctx, vec![ItemAction::CopyText(root, "path")]);
+                DriveCmd::Menu(path) => {
+                    self.show_folder_menu(path);
                     Ok(())
                 }
                 DriveCmd::Properties(root) => open_properties_dialog(&root),
@@ -189,7 +68,6 @@ impl HanapApp {
                     }
                     self.shell_menu.drive(&root, action)
                 }
-                DriveCmd::WindowsMenu(root) => self.shell_menu.show(Target::Items(vec![root])),
             };
             if let Err(e) = done {
                 self.status_line = e;

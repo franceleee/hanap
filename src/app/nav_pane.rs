@@ -1,18 +1,14 @@
-//! Single right-side panel: Preview, Quick Access, and This PC (all collapsible and reorderable).
+//! The side panels: Quick Access and This PC on the left, Preview on the right.
 
 use super::*;
-use super::windows_items::with_windows_items;
-use crate::shell_menu::{Have, Target};
-use crate::win_fs::is_drive_root;
 use crate::config::SidebarSection;
 use crate::ui_icons::{self, Icon};
 
 impl HanapApp {
-    pub(super) fn ui_nav_pane(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn ui_nav_pane(&mut self, ui: &mut egui::Ui, preview: bool) {
         let pane_ctx = ui.ctx().clone();
         let mut nav_target: Option<TabLocation> = None;
         let mut new_tab_target: Option<TabLocation> = None;
-        let mut unpin_target: Option<String> = None;
         let mut open_recycle = false;
         let is_dragging = self.dragging_paths.is_some();
         let mut drop_target: Option<String> = None;
@@ -30,8 +26,8 @@ impl HanapApp {
             .iter()
             .enumerate()
             .filter(|(_, sec)| match sec {
-                SidebarSection::Preview => self.config.show_preview_pane,
-                SidebarSection::QuickAccess | SidebarSection::ThisPc => self.config.show_nav_pane,
+                SidebarSection::Preview => preview,
+                SidebarSection::QuickAccess | SidebarSection::ThisPc => !preview,
             })
             .map(|(i, &s)| (i, s))
             .collect();
@@ -83,6 +79,10 @@ impl HanapApp {
                                 fold_clicked = true;
                             }
 
+                            // Nothing to swap places with: no arrows.
+                            if vis_len < 2 {
+                                return;
+                            }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 if ui_icons::mini_button(
@@ -127,7 +127,6 @@ impl HanapApp {
                                         &mut drop_target,
                                         &mut nav_target,
                                         &mut new_tab_target,
-                                        &mut unpin_target,
                                         &mut open_recycle,
                                     );
                                 }
@@ -163,9 +162,6 @@ impl HanapApp {
                 self.status_line = e;
             }
         }
-        if let Some(p) = unpin_target {
-            self.handle_item_actions(ui.ctx(), vec![ItemAction::UnpinFolder(p)]);
-        }
         if let Some(loc) = nav_target {
             self.navigate_active_tab(loc, true);
         }
@@ -184,7 +180,6 @@ impl HanapApp {
         drop_target: &mut Option<String>,
         nav_target: &mut Option<TabLocation>,
         new_tab_target: &mut Option<TabLocation>,
-        unpin_target: &mut Option<String>,
         open_recycle: &mut bool,
     ) {
         ui.spacing_mut().item_spacing.y = 1.0;
@@ -212,20 +207,7 @@ impl HanapApp {
             if resp.middle_clicked() {
                 *new_tab_target = Some(TabLocation::Folder(kf.path.clone()));
             }
-            resp.context_menu(|ui| {
-                theme::menu_look(ui);
-                let target = Target::Items(vec![kf.path.clone()]);
-                with_windows_items(ui, target, Have::ShortMenu, |ui| {
-                    if ui.button("Open").clicked() {
-                        *nav_target = Some(TabLocation::Folder(kf.path.clone()));
-                        ui.close_menu();
-                    }
-                    if ui.button("Open in New Tab").clicked() {
-                        *new_tab_target = Some(TabLocation::Folder(kf.path.clone()));
-                        ui.close_menu();
-                    }
-                });
-            });
+            folder_menu(&resp, &kf.path, &self.drive_cmds);
         }
 
         for pf in &self.config.pinned_folders {
@@ -249,24 +231,7 @@ impl HanapApp {
             if resp.middle_clicked() {
                 *new_tab_target = Some(TabLocation::Folder(pf.clone()));
             }
-            if is_drive_root(pf) {
-                self.drive_menu(&resp, pf);
-            } else {
-                resp.context_menu(|ui| {
-                    theme::menu_look(ui);
-                    let target = Target::Items(vec![pf.clone()]);
-                    with_windows_items(ui, target, Have::ShortMenu, |ui| {
-                        if ui.button("Open in New Tab").clicked() {
-                            *new_tab_target = Some(TabLocation::Folder(pf.clone()));
-                            ui.close_menu();
-                        }
-                        if ui.button("Unpin from Quick Access").clicked() {
-                            *unpin_target = Some(pf.clone());
-                            ui.close_menu();
-                        }
-                    });
-                });
-            }
+            folder_menu(&resp, pf, &self.drive_cmds);
         }
 
         if ui_icons::sidebar_row(ui, Icon::Trash, "Recycle Bin", false).clicked() {
@@ -423,24 +388,7 @@ impl HanapApp {
             if resp.middle_clicked() {
                 *new_tab_target = Some(TabLocation::Folder(path.to_string()));
             }
-            if is_drive_root(path) {
-                self.drive_menu(&resp, path);
-            } else {
-                resp.context_menu(|ui| {
-                    theme::menu_look(ui);
-                    let target = Target::Items(vec![path.to_string()]);
-                    with_windows_items(ui, target, Have::ShortMenu, |ui| {
-                        if ui.button("Open").clicked() {
-                            *nav_target = Some(TabLocation::Folder(path.to_string()));
-                            ui.close_menu();
-                        }
-                        if ui.button("Open in New Tab").clicked() {
-                            *new_tab_target = Some(TabLocation::Folder(path.to_string()));
-                            ui.close_menu();
-                        }
-                    });
-                });
-            }
+            folder_menu(&resp, path, &self.drive_cmds);
         });
 
         // Subtle muted storage bar for ready drives at depth 0

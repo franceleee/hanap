@@ -75,7 +75,10 @@ impl WindowMemory {
         let _ = fs::create_dir_all(dir);
         let _lock = shared_file::FileLock::acquire(&dir.join("session"));
         let last = take_last_session(dir);
-        let id = format!("{}-{}", std::process::id(), now_ms());
+        // The counter keeps two started in the same millisecond apart (tests).
+        static STARTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let nth = STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = format!("{}-{}-{}", std::process::id(), now_ms(), nth);
         let alive = hold_alive(&dir.join(format!("{}.alive", id)));
         let mem = Self {
             dir: dir.to_path_buf(),

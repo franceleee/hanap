@@ -12,12 +12,6 @@ impl HanapApp {
         } else {
             HashSet::new()
         };
-        let pinned_snapshot = self.config.pinned_folders.clone();
-        let selected_snapshot: Vec<String> = self.search_tabs[self.active_search_tab]
-            .selected_paths
-            .iter()
-            .cloned()
-            .collect();
         // [Claude] 1.0.20: rows and columns grow with the file list font.
         let fs = theme::file_font_size(ui.ctx());
         let row_height = (fs * 1.9).max(26.0);
@@ -115,13 +109,6 @@ impl HanapApp {
                                 &resp,
                                 &mut actions,
                             );
-                            attach_item_context_menu(
-                                &resp,
-                                &rec,
-                                &selected_snapshot,
-                                &pinned_snapshot,
-                                &mut actions,
-                            );
                         }
                     });
                 }
@@ -153,12 +140,6 @@ impl HanapApp {
         } else {
             HashSet::new()
         };
-        let pinned_snapshot = self.config.pinned_folders.clone();
-        let selected_snapshot: Vec<String> = self.search_tabs[self.active_search_tab]
-            .selected_paths
-            .iter()
-            .cloned()
-            .collect();
 
         let fs = theme::file_font_size(ui.ctx());
         let tile_w = 290.0 * (fs / 15.0).max(1.0);
@@ -210,8 +191,6 @@ impl HanapApp {
                                 show_ext,
                                 tile_w,
                                 tile_h,
-                                &selected_snapshot,
-                                &pinned_snapshot,
                                 &mut probe_queue,
                                 &mut actions,
                             );
@@ -253,8 +232,6 @@ impl HanapApp {
         show_ext: bool,
         tile_w: f32,
         tile_h: f32,
-        selected_snapshot: &[String],
-        pinned_snapshot: &[String],
         probe_queue: &mut Vec<FileRecord>,
         actions: &mut Vec<ItemAction>,
     ) {
@@ -332,7 +309,6 @@ impl HanapApp {
         }
 
         self.finish_item_interactions(ctx, ui, idx, rec, rect, cb_rect, &resp, actions);
-        attach_item_context_menu(&resp, rec, selected_snapshot, pinned_snapshot, actions);
     }
 
     pub(super) fn ui_content_view(&mut self, ctx: &Context, ui: &mut egui::Ui) {
@@ -345,12 +321,6 @@ impl HanapApp {
         } else {
             HashSet::new()
         };
-        let pinned_snapshot = self.config.pinned_folders.clone();
-        let selected_snapshot: Vec<String> = self.search_tabs[self.active_search_tab]
-            .selected_paths
-            .iter()
-            .cloned()
-            .collect();
 
         self.last_grid_cols = 1;
         let (name_h, small_h) = file_line_heights(ui);
@@ -519,13 +489,6 @@ impl HanapApp {
                     }
 
                     self.finish_item_interactions(ctx, ui, idx, &rec, rect, cb_rect, &resp, &mut actions);
-                    attach_item_context_menu(
-                        &resp,
-                        &rec,
-                        &selected_snapshot,
-                        &pinned_snapshot,
-                        &mut actions,
-                    );
                 }
             });
             out_metrics = Some((out.state.offset.y, out.inner_rect.height()));
@@ -622,12 +585,6 @@ impl HanapApp {
         } else {
             HashSet::new()
         };
-        let pinned_snapshot = self.config.pinned_folders.clone();
-        let selected_snapshot: Vec<String> = self.search_tabs[self.active_search_tab]
-            .selected_paths
-            .iter()
-            .cloned()
-            .collect();
 
         let restore_y = self.search_tabs[self.active_search_tab]
             .restore_scroll_y
@@ -674,8 +631,6 @@ impl HanapApp {
                                     card_w,
                                     card_h,
                                     thumb_h,
-                                    &selected_snapshot,
-                                    &pinned_snapshot,
                                     &mut probe_queue,
                                     &mut actions,
                                 );
@@ -732,8 +687,6 @@ impl HanapApp {
                                                 card_w,
                                                 card_h,
                                                 thumb_h,
-                                                &selected_snapshot,
-                                                &pinned_snapshot,
                                                 &mut probe_queue,
                                                 &mut actions,
                                             );
@@ -787,8 +740,6 @@ impl HanapApp {
         card_w: f32,
         card_h: f32,
         thumb_h: f32,
-        selected_snapshot: &[String],
-        pinned_snapshot: &[String],
         probe_queue: &mut Vec<FileRecord>,
         actions: &mut Vec<ItemAction>,
     ) {
@@ -985,7 +936,6 @@ impl HanapApp {
         );
         crate::anim::paint_ripple(ui, anim_id, card_rect, &anim_cfg);
         crate::anim::paint_reveal(ui, card_rect.expand(1.0), reveal_t, theme::bg_base());
-        attach_item_context_menu(&card_resp, rec, selected_snapshot, pinned_snapshot, actions);
     }
 }
 

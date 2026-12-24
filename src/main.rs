@@ -32,6 +32,7 @@ mod util;
 mod video;
 mod win_fs;
 mod window_memory;
+mod window_place;
 
 use app::HanapApp;
 
@@ -96,8 +97,9 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
             .with_title(concat!("Hanap ", env!("CARGO_PKG_VERSION")))
-            .with_inner_size([1380.0, 860.0])
-            .with_min_inner_size([960.0, 600.0]),
+            // The first time only; after that window_place.rs brings back the last size.
+            .with_inner_size([1120.0, 680.0])
+            .with_min_inner_size([460.0, 320.0]),
         ..Default::default()
     };
 

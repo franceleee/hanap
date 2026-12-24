@@ -284,7 +284,7 @@ impl HanapApp {
                 ItemAction::ToggleOwnView(folder) => self.toggle_own_view(&folder),
                 ItemAction::SetFolderCover { folder, picture } => self.set_folder_cover(&folder, &picture),
                 ItemAction::ClearFolderCover(folder) => self.clear_folder_cover(&folder),
-                ItemAction::WindowsMenu(paths) => self.show_windows_menu(paths),
+                ItemAction::ShowMenu(rec) => self.show_item_menu(rec, None),
                 ItemAction::CopyText(text, label) => {
                     ctx.copy_text(text);
                     self.status_line = format!("Copied {} to clipboard.", label);
@@ -331,38 +331,7 @@ impl HanapApp {
                         self.start_transfer(sources, dest_dir, is_cut);
                     }
                 }
-                ItemAction::CompressZip(paths) => {
-                    if let Some(first) = paths.first() {
-                        let dest_dir = Path::new(first)
-                            .parent()
-                            .unwrap_or_else(|| Path::new("."))
-                            .to_path_buf();
-                        self.status_line = "Compressing to ZIP...".to_string();
-                        compress_to_zip_in_background(paths, dest_dir, self.bg_tx.clone());
-                    }
-                }
-                ItemAction::ExtractZip(zip_path) => {
-                    self.status_line = "Extracting ZIP archive...".to_string();
-                    extract_zip_in_background(zip_path, self.bg_tx.clone());
-                }
-                ItemAction::CreateShortcut(target_path) => {
-                    let dest_dir = self.search_tabs[self.active_search_tab]
-                        .current_folder()
-                        .map(std::path::PathBuf::from)
-                        .unwrap_or_else(|| {
-                            Path::new(&target_path)
-                                .parent()
-                                .unwrap_or_else(|| Path::new("."))
-                                .to_path_buf()
-                        });
-                    match create_shortcut_in_dir(&target_path, &dest_dir) {
-                        Ok(lnk) => {
-                            self.status_line = format!("Created shortcut: {}", lnk.display());
-                            self.refresh_active_tab();
-                        }
-                        Err(e) => self.status_line = e,
-                    }
-                }
+                ItemAction::OpenFileLocation(path) => self.reveal_in_hanap(&path),
                 ItemAction::BeginRename(rec) => {
                     self.inline_rename = Some((rec.path.clone(), rec.name.clone()));
                     self.inline_rename_focus = true;
@@ -630,34 +599,6 @@ impl HanapApp {
                 self.undo_stack.push(UndoOp::NewFolder { path: norm.clone() });
                 self.redo_stack.clear();
                 self.invalidate_tree_cache_for(&dir);
-                self.refresh_active_tab();
-                let tab = &mut self.search_tabs[self.active_search_tab];
-                tab.selected_paths.clear();
-                tab.selected_paths.insert(norm.clone());
-                tab.primary_selected = Some(norm.clone());
-                tab.scroll_to_selected = true;
-                self.inline_rename = Some((norm, name));
-                self.inline_rename_focus = true;
-            }
-            Err(e) => self.status_line = e,
-        }
-    }
-
-    pub(super) fn create_text_file_in_active_dir(&mut self) {
-        let Some(dir) = self.search_tabs[self.active_search_tab]
-            .current_folder()
-            .map(|s| s.to_string())
-        else {
-            return;
-        };
-        match create_new_text_file(Path::new(&dir)) {
-            Ok(new_path) => {
-                let norm = normalize_windows_path(&new_path.to_string_lossy());
-                let name = new_path
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("New Text Document.txt")
-                    .to_string();
                 self.refresh_active_tab();
                 let tab = &mut self.search_tabs[self.active_search_tab];
                 tab.selected_paths.clear();

@@ -68,10 +68,8 @@ impl HanapApp {
                                 let label = ui.label(&drv.label);
                                 let root = normalize_windows_path(&drv.root_path);
                                 if crate::win_fs::is_drive_root(&root) {
-                                    let (drives, cmds) = (&self.system_drives, &self.drive_cmds);
-                                    let pinned = &self.config.pinned_folders;
-                                    super::drive_menu::attach_drive_menu(&path, &root, drives, pinned, cmds);
-                                    super::drive_menu::attach_drive_menu(&label, &root, drives, pinned, cmds);
+                                    folder_menu(&path, &root, &self.drive_cmds);
+                                    folder_menu(&label, &root, &self.drive_cmds);
                                 } else {
                                     crate::ui_icons::copy_menu(&path, &[("path", &drv.root_path)]);
                                 }

@@ -399,6 +399,15 @@ pub fn icon_row(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Respons
     resp
 }
 
+/// A page tab at the top: symbol and name, or in a small window only the symbol.
+pub fn tab_row(ui: &mut Ui, icon: Icon, label: &str, selected: bool, small: bool) -> Response {
+    if small {
+        toggle_button(ui, icon, label, true, selected)
+    } else {
+        icon_row(ui, icon, label, selected)
+    }
+}
+
 /// Full-width selectable row with painted icon for the sidebar.
 pub fn sidebar_row(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
     let text_col = if selected {

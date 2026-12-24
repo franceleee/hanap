@@ -124,6 +124,21 @@ impl HanapApp {
             return;
         }
 
+        // Shift+F10, the right-click menu from the keyboard.
+        if ctx.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::F10)) {
+            let tab = &self.search_tabs[self.active_search_tab];
+            let primary = tab.primary_selected.clone();
+            let rec = primary.and_then(|p| tab.results.iter().find(|r| r.path == p).cloned());
+            match rec {
+                Some(rec) => {
+                    let at = self.screen_place_of(ctx, &rec.path);
+                    self.show_item_menu(rec, at);
+                }
+                None => self.show_background_menu(),
+            }
+            return;
+        }
+
         let f2 = ctx.input(|i| i.key_pressed(egui::Key::F2));
         if f2 {
             let tab = &self.search_tabs[self.active_search_tab];

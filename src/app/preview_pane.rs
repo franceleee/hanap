@@ -61,15 +61,15 @@ impl HanapApp {
                     .find(|d| d.root_path.eq_ignore_ascii_case(drv_root))
                     .cloned()
                 {
-                    self.drive_menu(&ui.label(RichText::new(drv.kind.icon()).size(38.0)), &drv.root_path);
-                    self.drive_menu(&ui.heading(drv.display_name()), &drv.root_path);
+                    folder_menu(&ui.label(RichText::new(drv.kind.icon()).size(38.0)), &drv.root_path, &self.drive_cmds);
+                    folder_menu(&ui.heading(drv.display_name()), &drv.root_path, &self.drive_cmds);
                     ui.add_space(6.0);
                     egui::Grid::new("preview_drive_grid")
                         .num_columns(2)
                         .spacing([12.0, 4.0])
                         .show(ui, |ui| {
                             ui.label(RichText::new("Path:").strong());
-                            self.drive_menu(&ui.label(&drv.root_path), &drv.root_path);
+                            folder_menu(&ui.label(&drv.root_path), &drv.root_path, &self.drive_cmds);
                             ui.end_row();
                             ui.label(RichText::new("Type:").strong());
                             ui.label(drv.kind.default_label());

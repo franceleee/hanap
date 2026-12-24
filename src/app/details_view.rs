@@ -32,7 +32,6 @@ impl HanapApp {
         } else {
             HashSet::new()
         };
-        let pinned_snapshot = self.config.pinned_folders.clone();
         // [Claude] 1.0.20: rows use the file list font; the header uses the interface font.
         let row_font_size = theme::file_font_size(ui.ctx());
         let row_font = theme::file_font(ui.ctx(), 1.0);
@@ -207,12 +206,6 @@ impl HanapApp {
                         .cloned()
                         .collect();
 
-                    let selection_snapshot: Vec<String> = self.search_tabs
-                        [self.active_search_tab]
-                        .selected_paths
-                        .iter()
-                        .cloned()
-                        .collect();
 
                     let restore_y = self.search_tabs[self.active_search_tab]
                         .restore_scroll_y
@@ -255,8 +248,6 @@ impl HanapApp {
                                         row_height,
                                         row_font_size,
                                         &visible_cols,
-                                        &selection_snapshot,
-                                        &pinned_snapshot,
                                         &mut actions,
                                     );
                                 }
@@ -318,8 +309,6 @@ impl HanapApp {
                                                 row_height,
                                                 row_font_size,
                                                 &visible_cols,
-                                                &selection_snapshot,
-                                                &pinned_snapshot,
                                                 &mut actions,
                                             );
                                         }
@@ -368,8 +357,6 @@ impl HanapApp {
         row_height: f32,
         font_size: f32,
         visible_cols: &[ColumnSpec],
-        selected_snapshot: &[String],
-        pinned_snapshot: &[String],
         actions: &mut Vec<ItemAction>,
     ) {
         let total_w: f32 = visible_cols
@@ -488,7 +475,6 @@ impl HanapApp {
         }
 
         self.finish_item_interactions(ctx, ui, idx, rec, row_rect, cb_rect, &resp, actions);
-        attach_item_context_menu(&resp, rec, selected_snapshot, pinned_snapshot, actions);
     }
 
     pub(super) fn ui_choose_details_dialog(&mut self, ctx: &Context) {

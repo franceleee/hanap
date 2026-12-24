@@ -177,19 +177,6 @@ impl HanapApp {
                 BgEvent::StatusMessage(msg) => {
                     self.status_line = msg;
                 }
-                BgEvent::FileOpProgress(msg) => {
-                    self.status_line = msg;
-                }
-                BgEvent::FileOpFinished { message, dest_dir } => {
-                    self.status_line = message;
-                    self.folder_sizes.invalidate();
-                    self.invalidate_covers();
-                    self.finish_cut();
-                    self.invalidate_tree_cache_for(&dest_dir);
-                    self.request_drives();
-                    need_refresh = true;
-                    need_stats = true;
-                }
                 BgEvent::FileTransferTick(prog) => {
                     self.active_transfer = Some(prog);
                 }
@@ -217,6 +204,7 @@ impl HanapApp {
                     self.clipboard_paths.clear();
                     self.clipboard_is_cut = false;
                 }
+                BgEvent::MenuPicked { id, pick } => self.on_menu_picked(ctx, id, pick),
                 BgEvent::DrivesChanged => self.on_drives_changed(),
                 BgEvent::EjectDone { root, in_use } => self.on_eject_done(root, in_use),
                 BgEvent::EjectWithWindows(root) => {

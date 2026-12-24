@@ -20,12 +20,6 @@ use crate::models::{BgEvent, ConflictResolution, FileRecord, FileTransferProgres
 use crate::scanner::build_index_tuple;
 use crate::util::{classify_extension, extract_drive_label};
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriveKind {
     Fixed,
@@ -704,20 +698,6 @@ pub fn create_new_folder(parent: &Path) -> Result<PathBuf, String> {
     Ok(candidate)
 }
 
-pub fn create_new_text_file(parent: &Path) -> Result<PathBuf, String> {
-    if !parent.exists() || !parent.is_dir() {
-        return Err(format!("Parent folder does not exist: {}", parent.display()));
-    }
-    let mut candidate = parent.join("New Text Document.txt");
-    let mut n = 2usize;
-    while candidate.exists() {
-        candidate = parent.join(format!("New Text Document ({}).txt", n));
-        n += 1;
-    }
-    fs::write(&candidate, b"").map_err(|e| format!("Could not create text file: {}", e))?;
-    Ok(candidate)
-}
-
 pub fn rename_entry(old_path: &Path, new_name: &str) -> Result<PathBuf, String> {
     let trimmed = new_name.trim();
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
@@ -1148,164 +1128,6 @@ pub fn open_with_dialog(path: &str) -> Result<(), String> {
     }
 }
 
-fn make_quiet_ps(script: &str) -> std::process::Command {
-    let mut cmd = std::process::Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]);
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd
-}
-
-pub fn compress_to_zip_in_background(
-    sources: Vec<String>,
-    dest_dir: PathBuf,
-    tx: Sender<BgEvent>,
-) {
-    thread::spawn(move || {
-        if sources.is_empty() {
-            return;
-        }
-        let base_name = if sources.len() == 1 {
-            Path::new(&sources[0])
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("Archive")
-                .to_string()
-        } else {
-            dest_dir
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("Archive")
-                .to_string()
-        };
-        let zip_path = unique_dest_path(&dest_dir, &format!("{}.zip", base_name));
-        let _ = tx.send(BgEvent::FileOpProgress(format!(
-            "Compressing {} item(s) to {}...",
-            sources.len(),
-            zip_path
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default()
-        )));
-
-        let quoted_srcs: Vec<String> = sources
-            .iter()
-            .map(|s| format!("'{}'", s.replace('\'', "''")))
-            .collect();
-        let zip_escaped = zip_path.to_string_lossy().replace('\'', "''");
-        let ps = format!(
-            "Compress-Archive -LiteralPath @({}) -DestinationPath '{}' -Force",
-            quoted_srcs.join(", "),
-            zip_escaped
-        );
-
-        let msg = match make_quiet_ps(&ps).output() {
-            Ok(out) if out.status.success() => format!(
-                "Created archive {}",
-                zip_path
-                    .file_name()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            ),
-            Ok(out) => format!(
-                "Compress failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-            Err(e) => format!("Compress failed: {}", e),
-        };
-
-        let _ = tx.send(BgEvent::FileOpFinished {
-            message: msg,
-            dest_dir: normalize_windows_path(&dest_dir.to_string_lossy()),
-        });
-    });
-}
-
-pub fn extract_zip_in_background(zip_path: String, tx: Sender<BgEvent>) {
-    thread::spawn(move || {
-        let p = Path::new(&zip_path);
-        let parent = p.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
-        let stem = p
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Extracted");
-        let out_dir = unique_dest_path(&parent, stem);
-
-        let _ = tx.send(BgEvent::FileOpProgress(format!(
-            "Extracting {}...",
-            p.file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default()
-        )));
-
-        let zip_esc = zip_path.replace('\'', "''");
-        let out_esc = out_dir.to_string_lossy().replace('\'', "''");
-        let ps = format!(
-            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-            zip_esc, out_esc
-        );
-
-        let msg = match make_quiet_ps(&ps).output() {
-            Ok(out) if out.status.success() => {
-                format!("Extracted to {}", out_dir.display())
-            }
-            Ok(out) => format!(
-                "Extract failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-            Err(e) => format!("Extract failed: {}", e),
-        };
-
-        let _ = tx.send(BgEvent::FileOpFinished {
-            message: msg,
-            dest_dir: normalize_windows_path(&parent.to_string_lossy()),
-        });
-    });
-}
-
-pub fn create_shortcut_in_dir(target_path: &str, dest_dir: &Path) -> Result<PathBuf, String> {
-    if !cfg!(windows) {
-        return Err("Shortcuts (.lnk) are only supported on Windows.".to_string());
-    }
-    let tp = Path::new(target_path);
-    let stem = tp
-        .file_stem()
-        .or_else(|| tp.file_name())
-        .and_then(|s| s.to_str())
-        .unwrap_or("Item");
-    let mut candidate = dest_dir.join(format!("{} - Shortcut.lnk", stem));
-    let mut n = 2usize;
-    while candidate.exists() {
-        candidate = dest_dir.join(format!("{} - Shortcut ({}).lnk", stem, n));
-        n += 1;
-    }
-
-    let lnk_esc = candidate.to_string_lossy().replace('\'', "''");
-    let tgt_esc = target_path.replace('\'', "''");
-    let work_esc = tp
-        .parent()
-        .map(|p| p.to_string_lossy().replace('\'', "''"))
-        .unwrap_or_default();
-    let ps = format!(
-        "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('{}'); $s.TargetPath = '{}'; if ('{}') {{ $s.WorkingDirectory = '{}' }}; $s.Save()",
-        lnk_esc, tgt_esc, work_esc, work_esc
-    );
-
-    let out = make_quiet_ps(&ps)
-        .output()
-        .map_err(|e| format!("Create shortcut failed: {}", e))?;
-    if out.status.success() && candidate.exists() {
-        Ok(candidate)
-    } else {
-        Err(format!(
-            "Create shortcut failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
-}
-
 pub fn autocomplete_folder_paths(raw: &str, show_hidden: bool) -> Vec<String> {
     let trimmed = raw.trim().trim_matches('"');
     if trimmed.is_empty() {
@@ -1516,24 +1338,6 @@ pub fn open_properties_dialog(path: &str) -> Result<(), String> {
     {
         let _ = path;
         Err("Windows Properties dialog is only available on Windows.".to_string())
-    }
-}
-
-pub fn open_terminal_here(dir: &str) -> Result<(), String> {
-    if cfg!(windows) {
-        let escaped = dir.replace('\'', "''");
-        let cmd_str = format!("Set-Location -LiteralPath '{}'", escaped);
-        std::process::Command::new("powershell.exe")
-            .args(["-NoExit", "-Command", &cmd_str])
-            .spawn()
-            .map_err(|e| format!("Could not launch PowerShell: {}", e))?;
-        Ok(())
-    } else {
-        std::process::Command::new("x-terminal-emulator")
-            .current_dir(dir)
-            .spawn()
-            .map_err(|e| format!("Could not launch terminal: {}", e))?;
-        Ok(())
     }
 }
 
