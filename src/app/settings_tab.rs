@@ -64,8 +64,17 @@ impl HanapApp {
                             ui.end_row();
 
                             for (idx, drv) in self.config.drives.iter_mut().enumerate() {
-                                crate::ui_icons::copy_menu(&ui.label(RichText::new(&drv.root_path).strong()), &[("path", &drv.root_path)]);
-                                ui.label(&drv.label);
+                                let path = ui.label(RichText::new(&drv.root_path).strong());
+                                let label = ui.label(&drv.label);
+                                let root = normalize_windows_path(&drv.root_path);
+                                if crate::win_fs::is_drive_root(&root) {
+                                    let (drives, cmds) = (&self.system_drives, &self.drive_cmds);
+                                    let pinned = &self.config.pinned_folders;
+                                    super::drive_menu::attach_drive_menu(&path, &root, drives, pinned, cmds);
+                                    super::drive_menu::attach_drive_menu(&label, &root, drives, pinned, cmds);
+                                } else {
+                                    crate::ui_icons::copy_menu(&path, &[("path", &drv.root_path)]);
+                                }
                                 if ui.checkbox(&mut drv.is_archive, "").changed() {
                                     if drv.is_archive {
                                         drv.watch_enabled = false;

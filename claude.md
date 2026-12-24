@@ -21,6 +21,8 @@ Notes for Claude agents working on Hanap. Shared rules for every AI are in Workf
 - folder_view.rs: one view for every folder plus exceptions (FolderView, ViewKeeper, run once per frame by app/folder_views.rs sync_folder_view). While an exception folder is shown, config's view fields hold its view and config.universal_view_backup holds the universal one; AppConfig::disk_json writes the universal one.
 - ui_icons.rs: symbol buttons, crumb arrows, icon menus, text_menu.
 - art.rs, anim.rs, guide.rs, guide_text.rs: see above.
+- shell_menu.rs: Windows' right-click menu on its own thread: shown as is (More Windows options), read into a list for Hanap's menus, and drive commands. app/windows_items.rs draws the list beside any Hanap menu (with_windows_items); use it for new file or folder menus. app/drive_menu.rs is the one drive menu (self.drive_menu(&resp, root)).
+- drive_release.rs: every folder watcher goes through hold(), so Eject and Format can make all Hanap windows let go of a drive.
 - drag_out.rs: dragging files out of the window into other programs (Windows DoDragDrop). The UI thread waits inside it until the drop; afterwards it posts WM_LBUTTONUP so egui sees the button come up.
 - util.rs: registry integration (default file manager, Win+E key, right-click menu). reveal_in_folder passes `/select,"path"` via raw_arg: plain .arg() quoting breaks paths with spaces (Explorer falls back to Documents).
 - hanap.exe --select <file> opens a window at the file's folder with it selected (Duplicates' Show in Hanap).

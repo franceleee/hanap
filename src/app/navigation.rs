@@ -287,7 +287,7 @@ impl HanapApp {
                 }
             }
             LoadResult::Drives(drives) => {
-                self.system_drives = drives;
+                self.apply_drives(drives);
             }
             LoadResult::TreeChildren { path, children } => {
                 self.tree_loading.remove(&path);

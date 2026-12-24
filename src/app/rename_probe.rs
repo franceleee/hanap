@@ -4,16 +4,16 @@
 
 use super::*;
 
-struct Sim {
-    ctx: egui::Context,
-    app: HanapApp,
+pub(super) struct Sim {
+    pub(super) ctx: egui::Context,
+    pub(super) app: HanapApp,
     time: f64,
     root: std::path::PathBuf,
     folder: std::path::PathBuf,
 }
 
 impl Sim {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         let root = std::env::temp_dir().join(format!("hanap_rprobe_{}_{}", tag, std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let folder = root.join("folder");
@@ -36,7 +36,7 @@ impl Sim {
         s
     }
 
-    fn step_dt(&mut self, dt: f64, events: Vec<egui::Event>) -> egui::FullOutput {
+    pub(super) fn step_dt(&mut self, dt: f64, events: Vec<egui::Event>) -> egui::FullOutput {
         self.time += dt;
         let raw = egui::RawInput {
             time: Some(self.time),
@@ -50,11 +50,11 @@ impl Sim {
         self.ctx.run(raw, |c| self.app.update_frame(c))
     }
 
-    fn step(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
+    pub(super) fn step(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
         self.step_dt(0.016, events)
     }
 
-    fn right_click(&mut self, p: egui::Pos2) -> egui::FullOutput {
+    pub(super) fn right_click(&mut self, p: egui::Pos2) -> egui::FullOutput {
         self.step(vec![egui::Event::PointerMoved(p)]);
         self.step(vec![
             egui::Event::PointerMoved(p),
@@ -77,7 +77,7 @@ impl Sim {
         self.step(vec![])
     }
 
-    fn left_click(&mut self, p: egui::Pos2) -> egui::FullOutput {
+    pub(super) fn left_click(&mut self, p: egui::Pos2) -> egui::FullOutput {
         self.step(vec![egui::Event::PointerMoved(p)]);
         self.step(vec![
             egui::Event::PointerMoved(p),
@@ -101,7 +101,7 @@ impl Sim {
         out_up
     }
 
-    fn press_key(&mut self, key: egui::Key) -> egui::FullOutput {
+    pub(super) fn press_key(&mut self, key: egui::Key) -> egui::FullOutput {
         self.step(vec![egui::Event::Key {
             key,
             physical_key: None,
@@ -127,7 +127,7 @@ impl Drop for Sim {
     }
 }
 
-fn find_texts(out: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+pub(super) fn find_texts(out: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
     let mut found = Vec::new();
     for clipped in &out.shapes {
         collect_shape_texts(&clipped.shape, &mut found);

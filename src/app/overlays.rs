@@ -413,6 +413,11 @@ impl HanapApp {
                                         theme::text_muted(),
                                     );
                                 }
+                                if let PaletteAction::Navigate(TabLocation::Folder(p)) = &entry.action {
+                                    if crate::win_fs::is_drive_root(p) {
+                                        self.drive_windows_menu_on_right_click(&r, p);
+                                    }
+                                }
                                 if r.clicked() {
                                     chosen_idx = Some(i);
                                 }

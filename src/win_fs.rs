@@ -11,10 +11,11 @@ use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crossbeam_channel::Sender;
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{EventKind, RecursiveMode, Watcher};
 use walkdir::WalkDir;
 
 use crate::db::Database;
+use crate::drive_release::HeldWatcher;
 use crate::models::{BgEvent, ConflictResolution, FileRecord, FileTransferProgress};
 use crate::scanner::build_index_tuple;
 use crate::util::{classify_extension, extract_drive_label};
@@ -68,6 +69,8 @@ pub struct DriveInfo {
     pub total_bytes: u64,
     pub free_bytes: u64,
     pub is_ready: bool,
+    /// USB sticks and disks, memory cards, discs and mounted disk images.
+    pub can_eject: bool,
 }
 
 impl DriveInfo {
@@ -126,6 +129,24 @@ pub fn get_known_folders() -> Vec<KnownFolder> {
     out
 }
 
+/// The letter of a path such as `d:\folder`, in upper case. None for network paths.
+pub fn drive_letter(path: &str) -> Option<char> {
+    let mut chars = path.chars();
+    let letter = chars.next()?.to_ascii_uppercase();
+    (letter.is_ascii_uppercase() && chars.next() == Some(':')).then_some(letter)
+}
+
+/// True for a whole drive (`D:\`), not a folder on it.
+pub fn is_drive_root(path: &str) -> bool {
+    drive_letter(path).is_some() && matches!(&path[2..], "" | "\\" | "/")
+}
+
+/// True for the drive Windows runs from.
+pub fn is_windows_drive(root: &str) -> bool {
+    let windows = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+    drive_letter(root) == drive_letter(&windows)
+}
+
 pub fn list_system_drives() -> Vec<DriveInfo> {
     #[cfg(windows)]
     {
@@ -141,6 +162,7 @@ pub fn list_system_drives() -> Vec<DriveInfo> {
             total_bytes: 0,
             free_bytes: 0,
             is_ready: true,
+            can_eject: false,
         }]
     }
 }
@@ -154,6 +176,56 @@ fn to_wide_null(s: &str) -> Vec<u16> {
 fn wide_buf_to_string(buf: &[u16]) -> String {
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..end])
+}
+
+/// Asks how a disk is connected: USB, FireWire, memory card or a mounted disk image can be
+/// ejected, a disk inside the PC cannot. Needs no admin rights.
+#[cfg(windows)]
+fn is_external_disk(letter: char) -> bool {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateFileW(
+            name: *const u16, access: u32, share: u32, security: *const c_void, create: u32,
+            flags: u32, template: *mut c_void,
+        ) -> *mut c_void;
+        fn DeviceIoControl(
+            device: *mut c_void, code: u32, input: *const c_void, in_size: u32,
+            output: *mut c_void, out_size: u32, returned: *mut u32, overlapped: *mut c_void,
+        ) -> i32;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+    const SHARE_READ_WRITE: u32 = 0x3;
+    const OPEN_EXISTING: u32 = 3;
+    const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
+    // STORAGE_DEVICE_DESCRIPTOR: the kind of connection is the 8th 32-bit number.
+    const BUS_TYPE: usize = 7;
+    const USB: u32 = 7;
+    const EXTERNAL: [u32; 5] = [4, USB, 12, 13, 15];
+    let path = to_wide_null(&format!(r"\\.\{}:", letter));
+    unsafe {
+        let device = CreateFileW(
+            path.as_ptr(), 0, SHARE_READ_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut(),
+        );
+        if device as isize == -1 {
+            return false;
+        }
+        let query = [0u32; 3];
+        let mut answer = [0u32; 256];
+        let mut got = 0u32;
+        let ok = DeviceIoControl(
+            device,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            query.as_ptr() as *const c_void,
+            std::mem::size_of_val(&query) as u32,
+            answer.as_mut_ptr() as *mut c_void,
+            std::mem::size_of_val(&answer) as u32,
+            &mut got,
+            std::ptr::null_mut(),
+        );
+        CloseHandle(device);
+        ok != 0 && got as usize > BUS_TYPE * 4 && EXTERNAL.contains(&answer[BUS_TYPE])
+    }
 }
 
 #[cfg(windows)]
@@ -244,6 +316,8 @@ fn list_system_drives_windows() -> Vec<DriveInfo> {
                 total_bytes: if space_ok { total } else { 0 },
                 free_bytes: if space_ok { avail } else { 0 },
                 is_ready: vol_ok || space_ok,
+                can_eject: matches!(kind, DriveKind::Removable | DriveKind::Optical)
+                    || (kind == DriveKind::Fixed && is_external_disk(ch)),
             });
         }
 
@@ -1298,8 +1372,8 @@ pub fn read_text_preview(path: &Path, max_bytes: usize) -> Option<(String, bool)
     Some((text, truncated))
 }
 
-pub fn watch_single_folder(dir: &Path, tx: Sender<BgEvent>) -> Option<RecommendedWatcher> {
-    if !dir.exists() || !dir.is_dir() {
+pub fn watch_single_folder(dir: &Path, tx: Sender<BgEvent>) -> Option<HeldWatcher> {
+    if crate::drive_release::is_paused(&dir.to_string_lossy()) || !dir.exists() || !dir.is_dir() {
         return None;
     }
     let (raw_tx, raw_rx) = crossbeam_channel::unbounded::<notify::Event>();
@@ -1345,7 +1419,7 @@ pub fn watch_single_folder(dir: &Path, tx: Sender<BgEvent>) -> Option<Recommende
         }
     });
 
-    Some(watcher)
+    Some(crate::drive_release::hold(watcher, vec![dir.to_path_buf()]))
 }
 
 pub fn open_properties_dialog(path: &str) -> Result<(), String> {

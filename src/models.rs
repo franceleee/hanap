@@ -519,6 +519,10 @@ pub enum BgEvent {
         moved_pairs: Vec<(String, String)>,
     },
     ActiveDirChanged,
+    /// A drive came, went, or got another name.
+    DrivesChanged,
+    /// Hanap may watch a drive again after an Eject or Format.
+    DriveWatchAgain,
     /// A Windows menu item put something new on the clipboard.
     ShellClipboardChanged,
     LiveSearchResults {

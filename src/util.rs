@@ -173,6 +173,27 @@ pub fn open_file(path: &str) -> Result<(), String> {
     open::that(path).map_err(|e| format!("Could not open file: {}", e))
 }
 
+/// Opens a folder or drive in Windows Explorer itself. Asking Windows to "open" it is not enough:
+/// when Hanap is the default file manager that opens another Hanap window ([Claude] 1.0.23).
+pub fn open_in_explorer(path: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let win_path = path.trim().trim_matches('"').replace('/', "\\");
+        if !Path::new(&win_path).is_dir() {
+            return Err(format!("Not found (drive offline, or the folder was moved or deleted): {}", win_path));
+        }
+        Command::new("explorer.exe")
+            .raw_arg(format!("\"{}\"", win_path))
+            .spawn()
+            .map_err(|e| format!("Could not open Explorer: {}", e))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        open::that(path).map_err(|e| format!("Could not open folder: {}", e))
+    }
+}
+
 /// Opens Windows Explorer with the file selected.
 /// The path is passed raw as `/select,"C:\path"`: Rust's normal argument quoting wraps the
 /// whole `/select,...` in quotes when the path has spaces, which Explorer cannot read, so it

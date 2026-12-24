@@ -7,7 +7,6 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender};
 use egui::{Color32, Context, RichText, TextureHandle, Vec2};
-use notify::RecommendedWatcher;
 use walkdir::WalkDir;
 
 use crate::config::{AppConfig, PreviewScanSpeed};
@@ -15,6 +14,7 @@ use crate::foldersize::{is_archive_path, FolderSizes, Report, Totals, Wanted};
 use crate::db::{
     map_kind_filter, parse_date_range, parse_size_condition, tokenize_search_text, Database,
 };
+use crate::drive_release::HeldWatcher;
 use crate::duplicates::{is_excluded, load_duplicate_groups, run_duplicate_scan_in_background};
 use crate::flourish::SeasonalFlourish;
 use crate::models::{
@@ -30,7 +30,7 @@ use crate::util::{
     classify_extension, extract_drive_label, format_bytes, format_duration, format_resolution,
     format_timestamp, group_label_for, install_default_file_manager, install_windows_context_menu,
     is_default_file_manager_installed, is_windows_context_menu_installed, move_to_recycle_bin,
-    open_file, open_recycle_bin, remove_windows_context_menu, restore_windows_explorer_default,
+    open_file, open_in_explorer, open_recycle_bin, remove_windows_context_menu, restore_windows_explorer_default,
     reveal_in_folder,
 };
 use crate::video::{
@@ -66,6 +66,8 @@ mod settings_tab;
 mod live_search;
 mod columns;
 mod item_menu;
+mod drive_menu;
+mod windows_items;
 mod folder_views;
 mod folder_covers;
 mod shared_settings;
@@ -76,6 +78,8 @@ mod overlays;
 mod bench;
 #[cfg(test)]
 mod hit_probe;
+#[cfg(test)]
+mod drive_probe;
 #[cfg(test)]
 mod appearance_probe;
 #[cfg(test)]
@@ -416,6 +420,11 @@ pub struct HanapApp {
     active_transfer: Option<FileTransferProgress>,
     transfer_cancel: Arc<AtomicBool>,
     confirm_perm_delete: Option<Vec<String>>,
+    /// Chosen in a drive's right-click menu this frame.
+    drive_cmds: std::cell::RefCell<Vec<drive_menu::DriveCmd>>,
+    drive_rename: Option<drive_menu::DriveRename>,
+    /// Read the drive list once more at this time.
+    drives_recheck: Option<Instant>,
     text_preview_cache: Option<(String, String, bool)>,
     folder_sizes: FolderSizes,
     select_address_once: bool,
@@ -452,8 +461,8 @@ pub struct HanapApp {
     // Background workers & live watchers
     bg_tx: Sender<BgEvent>,
     bg_rx: Receiver<BgEvent>,
-    _watcher: Option<RecommendedWatcher>,
-    active_folder_watcher: Option<(String, RecommendedWatcher)>,
+    _watcher: Option<HeldWatcher>,
+    active_folder_watcher: Option<(String, HeldWatcher)>,
     video_batch_running: bool,
     video_batch_cancel: Arc<AtomicBool>,
     video_batch_pause: Arc<AtomicBool>,
@@ -529,6 +538,11 @@ impl HanapApp {
         };
         let mut app = Self::with_config(&cc.egui_ctx, config, initial_folder, select_file, reopen);
         app.window_memory = Some(memory);
+        // Not in with_config: tests must not open Windows menus.
+        windows_items::share_shell_menu(&cc.egui_ctx, &app.shell_menu);
+        if let Err(e) = app.shell_menu.start() {
+            app.status_line = e;
+        }
         let keys: Vec<String> = app.search_tabs.iter().map(|t| Self::tab_key(&t.location)).collect();
         let active = app.active_search_tab;
         if let Some(m) = app.window_memory.as_mut() {
@@ -707,12 +721,15 @@ impl HanapApp {
             active_transfer: None,
             transfer_cancel: Arc::new(AtomicBool::new(false)),
             confirm_perm_delete: None,
+            drive_cmds: Default::default(),
+            drive_rename: None,
+            drives_recheck: None,
             text_preview_cache: None,
             folder_sizes: FolderSizes::default(),
             select_address_once: false,
             dup_exclude_input: String::new(),
             #[cfg(windows)]
-            shell_menu: Default::default(),
+            shell_menu: crate::shell_menu::ShellMenu::new(bg_tx.clone(), egui_ctx.clone()),
             duplicate_groups: Vec::new(),
             selected_dup_group: None,
             dup_scanning: false,
@@ -874,7 +891,7 @@ impl HanapApp {
                 "Selected items are in different folders: Windows menu is for the clicked item only."
                     .to_string();
         }
-        if let Err(e) = self.shell_menu.show(Target::Items(paths), &self.bg_tx) {
+        if let Err(e) = self.shell_menu.show(Target::Items(paths)) {
             self.status_line = e;
         }
     }
@@ -882,7 +899,7 @@ impl HanapApp {
     #[cfg(windows)]
     fn show_windows_background_menu(&mut self, dir: String) {
         let target = crate::shell_menu::Target::Background(dir);
-        if let Err(e) = self.shell_menu.show(target, &self.bg_tx) {
+        if let Err(e) = self.shell_menu.show(target) {
             self.status_line = e;
         }
     }
@@ -1001,6 +1018,7 @@ impl HanapApp {
     /// One frame of the window (timed by update() below).
     fn update_frame(&mut self, ctx: &Context) {
         self.process_bg_events(ctx);
+        self.recheck_drives_when_due();
         self.frame_clock.mark("background events");
         self.track_paste_key(ctx);
         self.confirm_text_copy(ctx);
@@ -1021,6 +1039,7 @@ impl HanapApp {
 
         let modal_open = self.transfer_conflict.is_some()
             || self.confirm_perm_delete.is_some()
+            || self.drive_rename.is_some()
             || self.show_choose_details
             || self.show_command_palette
             || self.show_quick_look;
@@ -1494,6 +1513,10 @@ impl HanapApp {
         if self.confirm_perm_delete.is_some() {
             self.ui_confirm_permanent_delete_modal(ctx);
         }
+        if self.drive_rename.is_some() {
+            self.ui_rename_drive_modal(ctx);
+        }
+        self.run_drive_cmds(ctx);
 
         if let Some(note) = self.folder_sizes.end_frame() {
             self.status_line = note;
@@ -1505,6 +1528,7 @@ impl HanapApp {
     fn ui_explorer_tab(&mut self, ctx: &Context) {
         let modal_open = self.transfer_conflict.is_some()
             || self.confirm_perm_delete.is_some()
+            || self.drive_rename.is_some()
             || self.show_choose_details
             || self.show_command_palette
             || self.show_quick_look;

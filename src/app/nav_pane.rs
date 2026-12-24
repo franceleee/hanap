@@ -1,6 +1,9 @@
 //! Single right-side panel: Preview, Quick Access, and This PC (all collapsible and reorderable).
 
 use super::*;
+use super::windows_items::with_windows_items;
+use crate::shell_menu::{Have, Target};
+use crate::win_fs::is_drive_root;
 use crate::config::SidebarSection;
 use crate::ui_icons::{self, Icon};
 
@@ -210,14 +213,17 @@ impl HanapApp {
                 *new_tab_target = Some(TabLocation::Folder(kf.path.clone()));
             }
             resp.context_menu(|ui| {
-                if ui.button("Open").clicked() {
-                    *nav_target = Some(TabLocation::Folder(kf.path.clone()));
-                    ui.close_menu();
-                }
-                if ui.button("Open in New Tab").clicked() {
-                    *new_tab_target = Some(TabLocation::Folder(kf.path.clone()));
-                    ui.close_menu();
-                }
+                let target = Target::Items(vec![kf.path.clone()]);
+                with_windows_items(ui, target, Have::ShortMenu, |ui| {
+                    if ui.button("Open").clicked() {
+                        *nav_target = Some(TabLocation::Folder(kf.path.clone()));
+                        ui.close_menu();
+                    }
+                    if ui.button("Open in New Tab").clicked() {
+                        *new_tab_target = Some(TabLocation::Folder(kf.path.clone()));
+                        ui.close_menu();
+                    }
+                });
             });
         }
 
@@ -242,16 +248,23 @@ impl HanapApp {
             if resp.middle_clicked() {
                 *new_tab_target = Some(TabLocation::Folder(pf.clone()));
             }
-            resp.context_menu(|ui| {
-                if ui.button("Open in New Tab").clicked() {
-                    *new_tab_target = Some(TabLocation::Folder(pf.clone()));
-                    ui.close_menu();
-                }
-                if ui.button("Unpin from Quick Access").clicked() {
-                    *unpin_target = Some(pf.clone());
-                    ui.close_menu();
-                }
-            });
+            if is_drive_root(pf) {
+                self.drive_menu(&resp, pf);
+            } else {
+                resp.context_menu(|ui| {
+                    let target = Target::Items(vec![pf.clone()]);
+                    with_windows_items(ui, target, Have::ShortMenu, |ui| {
+                        if ui.button("Open in New Tab").clicked() {
+                            *new_tab_target = Some(TabLocation::Folder(pf.clone()));
+                            ui.close_menu();
+                        }
+                        if ui.button("Unpin from Quick Access").clicked() {
+                            *unpin_target = Some(pf.clone());
+                            ui.close_menu();
+                        }
+                    });
+                });
+            }
         }
 
         if ui_icons::sidebar_row(ui, Icon::Trash, "Recycle Bin", false).clicked() {
@@ -408,16 +421,23 @@ impl HanapApp {
             if resp.middle_clicked() {
                 *new_tab_target = Some(TabLocation::Folder(path.to_string()));
             }
-            resp.context_menu(|ui| {
-                if ui.button("Open").clicked() {
-                    *nav_target = Some(TabLocation::Folder(path.to_string()));
-                    ui.close_menu();
-                }
-                if ui.button("Open in New Tab").clicked() {
-                    *new_tab_target = Some(TabLocation::Folder(path.to_string()));
-                    ui.close_menu();
-                }
-            });
+            if is_drive_root(path) {
+                self.drive_menu(&resp, path);
+            } else {
+                resp.context_menu(|ui| {
+                    let target = Target::Items(vec![path.to_string()]);
+                    with_windows_items(ui, target, Have::ShortMenu, |ui| {
+                        if ui.button("Open").clicked() {
+                            *nav_target = Some(TabLocation::Folder(path.to_string()));
+                            ui.close_menu();
+                        }
+                        if ui.button("Open in New Tab").clicked() {
+                            *new_tab_target = Some(TabLocation::Folder(path.to_string()));
+                            ui.close_menu();
+                        }
+                    });
+                });
+            }
         });
 
         // Subtle muted storage bar for ready drives at depth 0

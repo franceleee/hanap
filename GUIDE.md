@@ -1,4 +1,4 @@
-# Hanap 1.0.22 Guide
+# Hanap 1.0.23 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -58,13 +58,31 @@ The bar shows the path as clickable pieces. The small arrow after each piece lis
 
 *Also searched as: breadcrumb, type a path, path bar, jump to folder*
 
-### More Windows options
+### Your programs in the right-click menu
 
-At the bottom of the right-click menu: opens the normal Windows menu, with items added by Google Drive and other programs.
+Right-click shows Hanap's items on the left and, beside them, everything Windows and your programs add on this PC.
 
-Right-click a file, folder or empty space inside a folder and choose More Windows options. The Windows menu opens at the mouse pointer. It is drawn by Windows, so it looks different from Hanap. If the selected items are in different folders (search results), it applies to the clicked item only. Some Windows 11 items that exist only in its newer menu may be missing.
+The right column, Windows and your programs, lists what is installed on the PC you are on: for example MediaInfo, VLC, ShareX, Git, PowerRename, Send to, and any entry you added yourself. Nothing needs to be set up in Hanap; a new program's items show the next time you right-click. The list is read from Windows each time the menu opens and can take a moment (Loading). Items Hanap already has, such as Copy and Delete, are not shown twice. Hold Shift while right-clicking for the extra items Windows hides. It works on files, folders, empty space, drives, the folder tree, Quick Access and the pieces of the address bar.
 
-*Also searched as: right click, context menu, google drive, send to, show more options*
+More Windows options at the bottom opens the complete Windows menu at the mouse pointer. It is drawn by Windows, so it looks different from Hanap. If the selected items are in different folders (search results), it applies to the clicked item only. Some Windows 11 items that exist only in its newer menu may be missing.
+
+*Also searched as: right click, context menu, google drive, send to, show more options, mediainfo, count frames, my own actions*
+
+### Drive menu: Eject, Format, Rename
+
+Right-click a drive anywhere it is shown to eject, format, rename, copy, paste, scan it or see its properties.
+
+The same menu opens on a drive in This PC, the folder tree, Quick Access, the address bar, the Preview and Drives & Settings. Beside it are the Windows items for that drive, such as BitLocker. In the drive list of the address bar and in the Command Palette, right-click opens the Windows menu of the drive instead.
+
+Eject works for USB sticks and disks, memory cards, discs and mounted disk images, and is dimmed for disks inside the PC. A network drive shows Disconnect in its place. Before ejecting, every open Hanap window lets go of the drive. If Windows still says it is in use, another program has a file open on it.
+
+Format opens Windows' own Format window; nothing is erased until you press Start there. It is dimmed for the drive Windows runs from.
+
+Rename (F2 on a selected drive in This PC) changes the drive's name; Windows may ask for permission. Alt+Enter opens Properties.
+
+Drives you plug in or remove show up by themselves. A tab on a drive that is gone goes to This PC, unless the drive is set up in Drives & Settings: then its saved list of files stays open.
+
+*Also searched as: eject usb, remove usb, format drive, rename drive, safely remove, disconnect drive, drive right click*
 
 ### Tabs
 

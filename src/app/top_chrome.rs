@@ -1,6 +1,9 @@
 //! Seeker top chrome: tabs, navigation/address/search bar, compact active filter pills, and single-line icon toolbar.
 
 use super::*;
+use super::windows_items::with_windows_items;
+use crate::shell_menu::{Have, Target};
+use crate::win_fs::is_drive_root;
 use crate::ui_icons::{self, Icon};
 
 impl HanapApp {
@@ -212,7 +215,9 @@ impl HanapApp {
                             // Chevron dropdown right after This PC showing all drives
                             ui_icons::crumb_arrow(ui, |ui| {
                                 for drv in &sys_drives_snap {
-                                    if ui.button(drv.display_name()).clicked() {
+                                    let row = ui.button(drv.display_name());
+                                    self.drive_windows_menu_on_right_click(&row, &drv.root_path);
+                                    if row.clicked() {
                                         nav_crumb = Some(TabLocation::Folder(drv.root_path.clone()));
                                         ui.close_menu();
                                     }
@@ -239,6 +244,23 @@ impl HanapApp {
                                                 0.0,
                                                 egui::Stroke::new(1.0_f32, theme::accent()),
                                             );
+                                        }
+                                        if is_drive_root(&seg_path) {
+                                            self.drive_menu(&btn_resp, &seg_path);
+                                        } else {
+                                            btn_resp.context_menu(|ui| {
+                                                let target = Target::Items(vec![seg_path.clone()]);
+                                                with_windows_items(ui, target, Have::ShortMenu, |ui| {
+                                                    if ui.button("Open").clicked() {
+                                                        nav_crumb = Some(TabLocation::Folder(seg_path.clone()));
+                                                        ui.close_menu();
+                                                    }
+                                                    if ui.button("Open in New Tab").clicked() {
+                                                        new_tab_crumb = Some(TabLocation::Folder(seg_path.clone()));
+                                                        ui.close_menu();
+                                                    }
+                                                });
+                                            });
                                         }
                                         if btn_resp.clicked() {
                                             nav_crumb = Some(TabLocation::Folder(seg_path.clone()));

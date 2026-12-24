@@ -4,10 +4,11 @@ use std::thread;
 use std::time::UNIX_EPOCH;
 
 use crossbeam_channel::Sender;
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Event, EventKind, RecursiveMode, Watcher};
 use walkdir::WalkDir;
 
 use crate::db::Database;
+use crate::drive_release::{self, HeldWatcher};
 use crate::models::BgEvent;
 use crate::util::{classify_extension, extract_drive_label};
 
@@ -175,7 +176,7 @@ pub fn start_live_watcher(
     watch_roots: Vec<String>,
     ignored_names: Vec<String>,
     tx: Sender<BgEvent>,
-) -> Option<RecommendedWatcher> {
+) -> Option<HeldWatcher> {
     if watch_roots.is_empty() {
         return None;
     }
@@ -189,15 +190,15 @@ pub fn start_live_watcher(
     })
     .ok()?;
 
-    let mut watching_any = false;
+    let mut watched = Vec::new();
     for root in &watch_roots {
         let p = Path::new(root);
-        if p.exists() && watcher.watch(p, RecursiveMode::Recursive).is_ok() {
-            watching_any = true;
+        if !drive_release::is_paused(root) && p.exists() && watcher.watch(p, RecursiveMode::Recursive).is_ok() {
+            watched.push(p.to_path_buf());
         }
     }
 
-    if !watching_any {
+    if watched.is_empty() {
         return None;
     }
 
@@ -273,7 +274,7 @@ pub fn start_live_watcher(
         }
     });
 
-    Some(watcher)
+    Some(drive_release::hold(watcher, watched))
 }
 
 pub fn is_path_ignored(path: &Path, ignored_lower: &HashSet<String>) -> bool {

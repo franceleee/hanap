@@ -216,6 +216,8 @@ impl HanapApp {
                     self.clipboard_paths.clear();
                     self.clipboard_is_cut = false;
                 }
+                BgEvent::DrivesChanged => self.on_drives_changed(),
+                BgEvent::DriveWatchAgain => self.watch_drives_again(),
                 BgEvent::ActiveDirChanged => {
                     if let Some(dir) = self.search_tabs[self.active_search_tab]
                         .current_folder()
