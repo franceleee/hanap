@@ -91,7 +91,7 @@ impl HanapApp {
                                             .response;
                                         let resp = ui.interact(
                                             frame_resp.rect,
-                                            ui.id().with(("this_pc_folder", &kf.path)),
+                                            ui.id().with(("this_pc_folder", &kf.name)),
                                             egui::Sense::click(),
                                         );
                                         if resp.hovered() {

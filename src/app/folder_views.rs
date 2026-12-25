@@ -47,6 +47,20 @@ impl HanapApp {
             tab.query.sort_order = order;
             tab.dirty = true;
         }
+        // Folders on top was switched, here or in another window: sort again.
+        let folders_first = self.config.folders_on_top;
+        let tab = &mut self.search_tabs[self.active_search_tab];
+        if tab.query.folders_first != folders_first {
+            tab.query.folders_first = folders_first;
+            tab.dirty = true;
+        }
+        if tab.gather_folders != self.config.gather_folders {
+            tab.gather_folders = self.config.gather_folders;
+            tab.selected_paths.clear();
+            tab.primary_selected = None;
+            tab.selection_anchor = None;
+            tab.dirty = true;
+        }
         if res.save {
             if let Err(e) = self.config.save() {
                 self.status_line = format!("The folder view was not saved: {}", e);

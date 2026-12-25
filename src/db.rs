@@ -707,7 +707,8 @@ impl Database {
             ColumnId::FullPath => format!("f.path COLLATE NOCASE {}", dir),
         };
 
-        sql.push_str(&format!(" ORDER BY {} LIMIT {}", order_clause, q.limit));
+        let folders = if q.folders_first { "f.is_dir DESC, " } else { "" };
+        sql.push_str(&format!(" ORDER BY {}{} LIMIT {}", folders, order_clause, q.limit));
 
         let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
         let params_refs: Vec<&dyn rusqlite::ToSql> = bind_values

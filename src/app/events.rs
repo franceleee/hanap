@@ -229,8 +229,8 @@ impl HanapApp {
                 } => {
                     if let Some(tab) = self.search_tabs.iter_mut().find(|t| t.id == tab_id) {
                         if tab.search_generation == generation {
-                            sort_records(&mut records, tab.query.sort_field, tab.query.sort_order);
-                            tab.results = records;
+                            sort_records(&mut records, &tab.query);
+                            tab.results = tab.gather(records);
                             tab.is_live_searching = false;
                         }
                     }

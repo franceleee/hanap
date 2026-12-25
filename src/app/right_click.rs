@@ -49,6 +49,8 @@ pub(super) enum MenuCmd {
     Order(SortOrder),
     Group(GroupBy),
     CheckBoxes,
+    FoldersOnTop,
+    GatherFolders,
     Refresh,
     Undo,
     Scan(String),
@@ -251,6 +253,9 @@ impl HanapApp {
             sorts.push(Extra::Line);
             sorts.push(lines.checked("Ascending", order == SortOrder::Asc, MenuCmd::Order(SortOrder::Asc)));
             sorts.push(lines.checked("Descending", order == SortOrder::Desc, MenuCmd::Order(SortOrder::Desc)));
+            sorts.push(Extra::Line);
+            sorts.push(lines.checked("Folders on top", self.config.folders_on_top, MenuCmd::FoldersOnTop));
+            sorts.push(lines.checked("Folders in one entry", self.config.gather_folders, MenuCmd::GatherFolders));
             top.push(Extra::Sub { text: "Sort by".into(), items: sorts });
 
             let group = self.config.group_by;
@@ -359,6 +364,8 @@ impl HanapApp {
             MenuCmd::View(v) => self.config.view_mode = v,
             MenuCmd::Group(g) => self.config.group_by = g,
             MenuCmd::CheckBoxes => self.config.show_item_checkboxes = !self.config.show_item_checkboxes,
+            MenuCmd::FoldersOnTop => self.config.folders_on_top = !self.config.folders_on_top,
+            MenuCmd::GatherFolders => self.config.gather_folders = !self.config.gather_folders,
             MenuCmd::Sort(f) => {
                 if self.search_tabs[self.active_search_tab].query.sort_field != f {
                     self.toggle_sort_column(f);
@@ -378,6 +385,7 @@ impl HanapApp {
                 save = false;
             }
             MenuCmd::NewWindow(p) => {
+                self.folders_layer = None; // chosen there: done with it
                 self.open_folder_in_new_window(&p);
                 save = false;
             }

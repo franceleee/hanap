@@ -33,6 +33,14 @@ fn default_ui_font_size() -> f32 {
     15.0
 }
 
+fn default_folders_sort_field() -> ColumnId {
+    ColumnId::Name
+}
+
+fn default_folders_sort_order() -> SortOrder {
+    SortOrder::Asc
+}
+
 fn default_sort_field() -> ColumnId {
     ColumnId::Modified
 }
@@ -140,6 +148,17 @@ pub struct AppConfig {
     #[serde(default = "default_thumb_scale")]
     pub thumb_scale: f32,
     /// Windows-style Group By mode.
+    /// Folders above files whatever Sort by and Group by say.
+    #[serde(default)]
+    pub folders_on_top: bool,
+    /// A folder's subfolders sit behind one Folders row above the files (app/gathered.rs).
+    #[serde(default)]
+    pub gather_folders: bool,
+    /// The sort of the folders behind that row, apart from the files' sort.
+    #[serde(default = "default_folders_sort_field")]
+    pub folders_sort_field: ColumnId,
+    #[serde(default = "default_folders_sort_order")]
+    pub folders_sort_order: SortOrder,
     #[serde(default = "default_group_by")]
     pub group_by: GroupBy,
     /// Ordered, toggleable, resizable columns in Details view (Windows Choose Details).
@@ -263,6 +282,10 @@ impl Default for AppConfig {
             last_active_tab: 0,
             pinned_folders: Vec::new(),
             thumb_scale: 1.0,
+            folders_on_top: false,
+            gather_folders: false,
+            folders_sort_field: default_folders_sort_field(),
+            folders_sort_order: default_folders_sort_order(),
             group_by: GroupBy::None,
             column_specs: default_column_specs(),
             sort_field: default_sort_field(),

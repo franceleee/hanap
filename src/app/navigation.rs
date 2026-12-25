@@ -210,12 +210,14 @@ impl HanapApp {
         let db_path = self.config.db_path();
         let show_hidden = self.config.show_hidden_files;
         let tab = &mut self.search_tabs[idx];
+        tab.gather_folders = self.config.gather_folders;
         let searching = tab.is_searching();
         tab.dirty = false;
 
         if !searching && tab.location == TabLocation::ThisPc {
             tab.search_generation += 1;
             tab.results.clear();
+            tab.folders.clear();
             tab.is_offline_archive = false;
             tab.is_live_searching = false;
             tab.loading = None;
@@ -226,6 +228,7 @@ impl HanapApp {
         // A different place: drop the old items at once so nothing acts on them by mistake.
         if tab.loaded_location.as_ref() != Some(&tab.location) {
             tab.results.clear();
+            tab.folders.clear();
             tab.loaded_location = None;
         }
         tab.search_generation += 1;
@@ -286,7 +289,8 @@ impl HanapApp {
                     self.drive_stats = stats;
                 }
             }
-            LoadResult::Drives(drives) => {
+            LoadResult::Drives(drives, folders) => {
+                self.known_folders = folders;
                 self.apply_drives(drives);
             }
             LoadResult::TreeChildren { path, children } => {
@@ -313,7 +317,7 @@ impl HanapApp {
                         records,
                         offline_archive,
                     } => {
-                        tab.results = records;
+                        tab.results = tab.gather(records);
                         tab.is_offline_archive = offline_archive;
                         tab.is_live_searching = false;
                         tab.loaded_location = Some(tab.location.clone());
@@ -321,6 +325,7 @@ impl HanapApp {
                     TabOutcome::Failed { message, clear } => {
                         if clear {
                             tab.results.clear();
+                            tab.folders.clear();
                         }
                         tab.is_live_searching = false;
                         tab.loaded_location = Some(tab.location.clone());
@@ -329,6 +334,7 @@ impl HanapApp {
                     TabOutcome::NeedsLiveSearch { dir } => {
                         tab.is_offline_archive = false;
                         tab.is_live_searching = true;
+                        tab.folders.clear();
                         tab.loaded_location = Some(tab.location.clone());
                         launch_live_disk_search(
                             tab_id,

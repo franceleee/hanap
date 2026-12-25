@@ -259,6 +259,7 @@ impl HanapApp {
                         let groups = group_results(
                             &self.search_tabs[self.active_search_tab].results,
                             self.config.group_by,
+                            self.config.folders_on_top,
                         );
                         let group_by = self.config.group_by;
                         ui.push_id("details_grouped_scroll", |ui| {

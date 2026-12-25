@@ -1,4 +1,4 @@
-# Hanap 1.0.25 Guide
+# Hanap 1.0.26 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -133,9 +133,11 @@ Folder sizes: a selected folder shows its size and how many files and folders ar
 
 Your usual folders (Desktop, Downloads, Documents and so on), All Indexed Files, pinned folders and the Recycle Bin.
 
+Desktop, Downloads, Documents, Pictures, Videos and Music open where Windows has them. To move one, for example Downloads to another drive, right-click it, choose Properties, then the Location tab. Hanap follows by itself. While the drive of a moved folder is not connected, that folder is hidden.
+
 Right-click a folder and choose Pin to Quick access to add it here; right-click a pinned folder and choose Unpin from Quick access to remove it. Middle-click opens in a new tab. Drag files onto an entry to move them there.
 
-*Also searched as: favorites, pinned, shortcuts, pin folder*
+*Also searched as: favorites, pinned, shortcuts, pin folder, move downloads, location, downloads folder*
 
 ### This PC tree
 
@@ -151,9 +153,11 @@ Offline drives you configured still show so you can see their indexed files. Dra
 
 Eight views: Extra large, Large, Medium and Small icons, List, Details, Tiles and Content. Pick one from View, or press Ctrl+Shift+1 to 8.
 
-Details shows columns you can sort, resize and choose (Columns button). Icon views show pictures and video frames as thumbnails. Group lets you group by type, date, size and more; a group you fold stays folded until you open it again. Right-click empty space for the same View, Sort by and Group by menus.
+Details shows columns you can sort, resize and choose (Columns button). Icon views show pictures and video frames as thumbnails. Group lets you group by type, date, size and more; a group you fold stays folded until you open it again. Folders and files are mixed and Sort by decides the order. To keep folders above files whatever the sort or group, turn on Folders on top under Sort & Group or right-click, Sort by.
 
-*Also searched as: change view, list view, details view, thumbnails*
+Folders in one entry, in the same two menus, puts the subfolders of a folder behind one Folders row above the files. Click the row and the folders open in a layer over the window; click one to go there (middle-click: in a new tab), or click beside it or press Esc to close it. Click Name or the date in the layer to sort the folders; the files keep their own sort. The row is only on screen: nothing on the disk is made or moved, and Select all takes only the files. A folder you just made stays in the list so you can name it. A folder without files, and search results, show everything as usual. Right-click empty space for the same View, Sort by and Group by menus.
+
+*Also searched as: change view, list view, details view, thumbnails, folders first, folders on top, folders in one entry, virtual folder, hide folders*
 
 ### Icon size and zoom
 

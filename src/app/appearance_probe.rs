@@ -94,6 +94,7 @@ fn appearance_probe() {
     cfg.data_dir = root.join("data").to_string_lossy().to_string();
     cfg.drives = Vec::new();
     cfg.reopen_last_tabs = false;
+    cfg.folders_on_top = true; // the check looks for a folder name on screen
     cfg.show_folder_covers = false;
     cfg.flourish_mode = FlourishMode::Off;
     let _ = cfg.ensure_data_dirs();

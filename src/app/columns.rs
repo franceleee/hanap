@@ -2,12 +2,11 @@
 
 use super::*;
 
-pub(super) fn sort_records(records: &mut [FileRecord], field: ColumnId, order: SortOrder) {
+pub(super) fn sort_records(records: &mut [FileRecord], query: &SearchQuery) {
+    let (field, order) = (query.sort_field, query.sort_order);
     records.sort_by(|a, b| {
-        // Folders always come first in Windows Explorer
-        match b.is_dir.cmp(&a.is_dir) {
-            Ordering::Equal => {}
-            other => return other,
+        if query.folders_first && a.is_dir != b.is_dir {
+            return b.is_dir.cmp(&a.is_dir);
         }
 
         let cmp = match field {
@@ -275,14 +274,25 @@ pub(super) fn format_column_cell(rec: &FileRecord, id: ColumnId, max_chars: usiz
     }
 }
 
-pub(super) fn group_results(results: &[FileRecord], group_by: GroupBy) -> Vec<(String, Vec<usize>)> {
+/// With `folders_on_top` the folders are a group of their own above the others.
+pub(super) fn group_results(
+    results: &[FileRecord],
+    group_by: GroupBy,
+    folders_on_top: bool,
+) -> Vec<(String, Vec<usize>)> {
     let now_ts = chrono::Utc::now().timestamp();
     let mut map: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut folders = Vec::new();
     for (idx, rec) in results.iter().enumerate() {
+        if folders_on_top && rec.is_dir {
+            folders.push(idx);
+            continue;
+        }
         let key = group_label_for(rec, group_by, now_ts);
         map.entry(key).or_default().push(idx);
     }
-    map.into_iter().collect()
+    let top = (!folders.is_empty()).then(|| ("Folders".to_string(), folders));
+    top.into_iter().chain(map).collect()
 }
 
 pub(super) fn category_icon(cat: &str) -> &'static str {

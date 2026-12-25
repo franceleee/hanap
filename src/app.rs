@@ -70,6 +70,7 @@ mod columns;
 mod right_click;
 mod drive_menu;
 mod folder_views;
+mod gathered;
 mod folder_covers;
 mod shared_settings;
 mod appearance_settings;
@@ -161,6 +162,10 @@ struct ExplorerTabState {
     loading: Option<Instant>,
     /// The place the shown results belong to (None while a new place is being read).
     loaded_location: Option<TabLocation>,
+    /// Subfolders kept out of the list, behind the Folders row (gathered.rs).
+    folders: Vec<FileRecord>,
+    /// "Folders in one entry" as this tab last used it.
+    gather_folders: bool,
 }
 
 impl ExplorerTabState {
@@ -193,6 +198,8 @@ impl ExplorerTabState {
             dirty: true,
             loading: None,
             loaded_location: None,
+            folders: Vec::new(),
+            gather_folders: false,
         }
     }
 
@@ -379,6 +386,8 @@ pub struct HanapApp {
     // Native Windows drives, Quick Access & Navigation tree
     system_drives: Vec<DriveInfo>,
     known_folders: Vec<KnownFolder>,
+    /// The Folders layer is open for this tab and place.
+    folders_layer: Option<(usize, TabLocation)>,
     selected_drive_root: Option<String>,
     tree_expanded: HashSet<String>,
     tree_children_cache: HashMap<String, Vec<(String, String)>>,
@@ -652,6 +661,15 @@ impl HanapApp {
         let default_fm_installed = is_default_file_manager_installed();
         let system_drives = list_system_drives();
         let known_folders = get_known_folders();
+        #[cfg(windows)]
+        {
+            let (tx, ctx) = (bg_tx.clone(), egui_ctx.clone());
+            crate::win_fs::watch_known_folders(move || {
+                let open = tx.send(BgEvent::DrivesChanged).is_ok();
+                ctx.request_repaint();
+                open
+            });
+        }
 
         let initial_location = match initial_folder {
             Some(ref f) if !f.trim().is_empty() => TabLocation::Folder(normalize_windows_path(f)),
@@ -715,6 +733,7 @@ impl HanapApp {
             probing_ids: HashSet::new(),
             system_drives,
             known_folders,
+            folders_layer: None,
             selected_drive_root: None,
             tree_expanded,
             tree_children_cache: HashMap::new(),
@@ -1029,6 +1048,7 @@ fn group_fold_key(group_by: GroupBy, name: &str) -> String {
 impl HanapApp {
     /// One frame of the window (timed by update() below).
     fn update_frame(&mut self, ctx: &Context) {
+        self.folders_layer_esc(ctx);
         self.process_bg_events(ctx);
         self.recheck_drives_when_due();
         self.frame_clock.mark("background events");
@@ -1620,6 +1640,8 @@ impl HanapApp {
                 });
                 ui.add_space(2.0);
             }
+
+            self.ui_folders_row(ui);
 
             if is_live {
                 ui.horizontal(|ui| {

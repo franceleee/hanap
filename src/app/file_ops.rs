@@ -599,6 +599,8 @@ impl HanapApp {
                 self.undo_stack.push(UndoOp::NewFolder { path: norm.clone() });
                 self.redo_stack.clear();
                 self.invalidate_tree_cache_for(&dir);
+                // In the list, not behind the Folders row, so its name can be typed (gathered.rs).
+                self.search_tabs[self.active_search_tab].pending_restore_selection = Some(norm.clone());
                 self.refresh_active_tab();
                 let tab = &mut self.search_tabs[self.active_search_tab];
                 tab.selected_paths.clear();

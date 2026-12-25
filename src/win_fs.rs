@@ -104,34 +104,107 @@ pub struct KnownFolder {
     pub path: String,
 }
 
+/// Desktop, Downloads and so on, where Windows has them now (a folder's Properties > Location can
+/// move them to another drive). A folder that can't be reached, for example because its drive is
+/// unplugged, is left out until it is back.
 pub fn get_known_folders() -> Vec<KnownFolder> {
+    #[cfg(windows)]
+    use windows::Win32::UI::Shell::{
+        FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
+        FOLDERID_Pictures, FOLDERID_Videos,
+    };
+    #[cfg(windows)]
+    let specs = [
+        ("Desktop", "🖥", windows_folder(&FOLDERID_Desktop)),
+        ("Downloads", "⬇", windows_folder(&FOLDERID_Downloads)),
+        ("Documents", "📄", windows_folder(&FOLDERID_Documents)),
+        ("Pictures", "🖼", windows_folder(&FOLDERID_Pictures)),
+        ("Videos", "🎬", windows_folder(&FOLDERID_Videos)),
+        ("Music", "🎵", windows_folder(&FOLDERID_Music)),
+    ];
+    #[cfg(not(windows))]
+    let specs = [
+        ("Desktop", "🖥", None),
+        ("Downloads", "⬇", None),
+        ("Documents", "📄", None),
+        ("Pictures", "🖼", None),
+        ("Videos", "🎬", None),
+        ("Music", "🎵", None),
+    ];
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
-        .unwrap_or_default();
-    if home.trim().is_empty() {
-        return Vec::new();
-    }
-    let base = Path::new(home.trim());
-    let specs = [
-        ("Desktop", "🖥", "Desktop"),
-        ("Downloads", "⬇", "Downloads"),
-        ("Documents", "📄", "Documents"),
-        ("Pictures", "🖼", "Pictures"),
-        ("Videos", "🎬", "Videos"),
-        ("Music", "🎵", "Music"),
-    ];
-    let mut out = Vec::new();
-    for (label, icon, sub) in specs {
-        let p = base.join(sub);
-        if p.exists() && p.is_dir() {
-            out.push(KnownFolder {
-                name: label.to_string(),
+        .ok()
+        .filter(|h| !h.trim().is_empty());
+    known_folders_at(specs, home.as_deref().map(|h| Path::new(h.trim())))
+}
+
+/// `home` is only used for a folder Windows gave no location for.
+fn known_folders_at(
+    specs: [(&str, &'static str, Option<PathBuf>); 6],
+    home: Option<&Path>,
+) -> Vec<KnownFolder> {
+    specs
+        .into_iter()
+        .filter_map(|(name, icon, path)| {
+            let path = path.or_else(|| home.map(|h| h.join(name)))?;
+            path.is_dir().then(|| KnownFolder {
+                name: name.to_string(),
                 icon,
-                path: normalize_windows_path(&p.to_string_lossy()),
-            });
-        }
+                path: normalize_windows_path(&path.to_string_lossy()),
+            })
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn windows_folder(id: &windows::core::GUID) -> Option<PathBuf> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DONT_VERIFY};
+    // DONT_VERIFY: also answer for a folder on a drive that is not there right now.
+    unsafe {
+        let raw = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, HANDLE::default()).ok()?;
+        let path = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0 as *const _));
+        path.filter(|p| !p.is_empty()).map(PathBuf::from)
     }
-    out
+}
+
+/// Calls `changed` each time a personal folder gets another location in Windows, until it
+/// returns false. The thread sleeps in between.
+#[cfg(windows)]
+pub fn watch_known_folders(changed: impl Fn() -> bool + Send + 'static) {
+    watch_user_registry_key(
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+        changed,
+    );
+}
+
+#[cfg(windows)]
+fn watch_user_registry_key(key: &str, changed: impl Fn() -> bool + Send + 'static) {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_NOTIFY,
+        REG_NOTIFY_CHANGE_LAST_SET,
+    };
+    let key = HSTRING::from(key);
+    thread::spawn(move || unsafe {
+        let mut handle = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &key, 0, KEY_NOTIFY, &mut handle).is_err() {
+            return;
+        }
+        while RegNotifyChangeKeyValue(handle, false, REG_NOTIFY_CHANGE_LAST_SET, HANDLE::default(), false)
+            .is_ok()
+        {
+            // Windows writes several values for one move; answer them together.
+            thread::sleep(Duration::from_millis(300));
+            if !changed() {
+                break;
+            }
+        }
+        let _ = RegCloseKey(handle);
+    });
 }
 
 /// The letter of a path such as `d:\folder`, in upper case. None for network paths.
@@ -1613,6 +1686,92 @@ pub fn get_clipboard_files() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moved_folders_are_used_and_missing_ones_left_out() {
+        let base = std::env::temp_dir().join(format!("hanap_known_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let moved = base.join("other drive").join("My Downloads");
+        for d in [&home.join("Downloads"), &home.join("Pictures"), &home.join("Music"), &moved] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let found = known_folders_at(
+            [
+                ("Desktop", "", None), // no answer and not in the profile
+                ("Downloads", "", Some(moved.clone())),
+                ("Documents", "", Some(home.join("Documents"))),
+                ("Pictures", "", Some(base.join("unplugged"))), // never the old folder instead
+                ("Videos", "", None),
+                ("Music", "", None),
+            ],
+            Some(&home),
+        );
+        let got: Vec<(&str, &str)> = found.iter().map(|f| (f.name.as_str(), f.path.as_str())).collect();
+        let path = |p: &Path| normalize_windows_path(&p.to_string_lossy());
+        assert_eq!(
+            got,
+            [("Downloads", path(&moved).as_str()), ("Music", path(&home.join("Music")).as_str())]
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Reads only. Compares Hanap with what .NET, another reader of the same Windows setting, says.
+    #[cfg(windows)]
+    #[test]
+    fn windows_tells_where_the_folders_are() {
+        use windows::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Downloads};
+        let out = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "[Environment]::GetFolderPath('MyDocuments'); (New-Object -ComObject Shell.Application).Namespace('shell:Downloads').Self.Path",
+            ])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        for (id, line) in [(&FOLDERID_Documents, 0), (&FOLDERID_Downloads, 1)] {
+            let expected = lines.get(line).copied().unwrap_or("");
+            if !expected.is_empty() {
+                assert_eq!(windows_folder(id).unwrap(), PathBuf::from(expected));
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_changed_location_is_noticed() {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::System::Registry::{
+            RegDeleteKeyW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD,
+        };
+        let key = format!(r"Software\HanapTest{}", std::process::id());
+        let name = HSTRING::from(key.as_str());
+        let write = |n: u32| unsafe {
+            RegSetKeyValueW(HKEY_CURRENT_USER, &name, w!("n"), REG_DWORD.0, Some(&n as *const u32 as *const _), 4)
+                .ok()
+                .unwrap()
+        };
+        write(0);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        watch_user_registry_key(&key, move || tx.send(()).is_ok());
+        // The watcher may need a moment to start.
+        let mut seen = 0;
+        for n in 1..=20 {
+            write(n);
+            if rx.recv_timeout(Duration::from_millis(700)).is_ok() {
+                seen += 1;
+            }
+            if seen == 2 {
+                break;
+            }
+        }
+        unsafe {
+            let _ = RegDeleteKeyW(HKEY_CURRENT_USER, &name);
+        }
+        assert_eq!(seen, 2, "changes were not noticed more than once");
+    }
 
     fn transfer_and_wait(sources: Vec<String>, dest: &Path, base: &Path) {
         let mut res = HashMap::new();

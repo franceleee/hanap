@@ -714,6 +714,20 @@ impl HanapApp {
                     tab.query.sort_order = SortOrder::Desc;
                     tab.dirty = true;
                 }
+                if ui
+                    .checkbox(&mut self.config.folders_on_top, "Folders on top")
+                    .on_hover_text("Keep folders above files whatever the sort or group")
+                    .changed()
+                {
+                    config_changed = true;
+                }
+                if ui
+                    .checkbox(&mut self.config.gather_folders, "Folders in one entry")
+                    .on_hover_text("Put the subfolders behind one Folders row above the files. Nothing changes on the disk")
+                    .changed()
+                {
+                    config_changed = true;
+                }
                 ui.separator();
                 ui.label(RichText::new("Group by").small().color(theme::text_muted()));
                 let prev_group = self.config.group_by;

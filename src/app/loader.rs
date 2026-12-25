@@ -43,7 +43,8 @@ pub(super) enum LoadResult {
         counts: (i64, i64, i64),
         drive_stats: Option<Vec<DriveStats>>,
     },
-    Drives(Vec<DriveInfo>),
+    /// The drives, and where Desktop, Downloads and so on are now.
+    Drives(Vec<DriveInfo>, Vec<KnownFolder>),
     TreeChildren {
         path: String,
         children: Vec<(String, String)>,
@@ -193,7 +194,7 @@ fn run_slow(rx: Receiver<SlowJob>, tx: Sender<LoadResult>, ctx: Context) {
             }
         }
         if drives {
-            if tx.send(LoadResult::Drives(list_system_drives())).is_err() {
+            if tx.send(LoadResult::Drives(list_system_drives(), get_known_folders())).is_err() {
                 return;
             }
             ctx.request_repaint();
@@ -288,7 +289,7 @@ fn load_tab(job: &TabJob, slot: &mut Option<(PathBuf, Database)>) -> TabOutcome 
                                 }
                             }
                         }
-                        sort_records(&mut entries, query.sort_field, query.sort_order);
+                        sort_records(&mut entries, query);
                         TabOutcome::Records {
                             records: entries,
                             offline_archive: false,
@@ -304,7 +305,7 @@ fn load_tab(job: &TabJob, slot: &mut Option<(PathBuf, Database)>) -> TabOutcome 
                 match db_for(slot, &job.db_path) {
                     Some(d) => match d.list_children_from_index(dir) {
                         Ok(mut entries) => {
-                            sort_records(&mut entries, query.sort_field, query.sort_order);
+                            sort_records(&mut entries, query);
                             TabOutcome::Records {
                                 records: entries,
                                 offline_archive: true,
@@ -379,6 +380,56 @@ mod tests {
         }
         drop(loader);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Franz: the order follows the sort only, unless Folders on top is on. Then folders come first,
+    /// also as a group of their own when the list is grouped.
+    #[test]
+    fn folders_mix_with_files_unless_kept_on_top() {
+        let dir = temp_dir("mixed");
+        let data = temp_dir("mixed_data");
+        std::fs::write(dir.join("a.txt"), "x").unwrap();
+        std::fs::create_dir(dir.join("m")).unwrap();
+        std::fs::write(dir.join("z.txt"), "x").unwrap();
+        let loader = Loader::new(Context::default());
+        for (order, folders_first, expected) in [
+            (SortOrder::Asc, false, ["a.txt", "m", "z.txt"]),
+            (SortOrder::Desc, false, ["z.txt", "m", "a.txt"]),
+            (SortOrder::Asc, true, ["m", "a.txt", "z.txt"]),
+        ] {
+            loader.load_tab(TabJob {
+                tab_id: 1,
+                gen: 1,
+                location: TabLocation::Folder(normalize_windows_path(&dir.to_string_lossy())),
+                query: SearchQuery {
+                    sort_field: ColumnId::Name,
+                    sort_order: order,
+                    folders_first,
+                    ..Default::default()
+                },
+                searching: false,
+                search_all: false,
+                show_hidden: false,
+                db_path: data.join("test.db"),
+            });
+            match wait_for(&loader) {
+                LoadResult::Tab { outcome: TabOutcome::Records { records, .. }, .. } => {
+                    let names: Vec<&str> = records.iter().map(|r| r.name.as_str()).collect();
+                    assert_eq!(names, expected);
+                    // All were made today: one group, or Folders above it.
+                    let groups: Vec<String> = group_results(&records, GroupBy::Modified, folders_first)
+                        .into_iter()
+                        .map(|(name, _)| name)
+                        .collect();
+                    let on_top: &[&str] = if folders_first { &["Folders", "Today"] } else { &["Today"] };
+                    assert_eq!(groups, on_top);
+                }
+                _ => panic!("expected the folder's items"),
+            }
+        }
+        drop(loader);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

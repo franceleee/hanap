@@ -408,6 +408,8 @@ pub struct SearchQuery {
     pub folder_filter: Option<String>,
     pub sort_field: ColumnId,
     pub sort_order: SortOrder,
+    /// Folders above files whatever the sort (the Folders on top switch).
+    pub folders_first: bool,
     pub limit: usize,
 }
 
@@ -420,6 +422,7 @@ impl Default for SearchQuery {
             folder_filter: None,
             sort_field: ColumnId::Modified,
             sort_order: SortOrder::Desc,
+            folders_first: false,
             limit: 2000,
         }
     }
@@ -514,7 +517,7 @@ pub enum BgEvent {
         moved_pairs: Vec<(String, String)>,
     },
     ActiveDirChanged,
-    /// A drive came, went, or got another name.
+    /// A drive came, went, or got another name, or a personal folder (Downloads...) was moved.
     DrivesChanged,
     /// Hanap's own Eject ended. `in_use`: the drive is still open somewhere, with the programs
     /// Windows named (can be none).
