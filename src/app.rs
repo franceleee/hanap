@@ -388,6 +388,10 @@ pub struct HanapApp {
     known_folders: Vec<KnownFolder>,
     /// The Folders layer is open for this tab and place.
     folders_layer: Option<(usize, TabLocation)>,
+    /// Set while a view draws that layer instead of the file list (gathered.rs).
+    layer_pass: Option<gathered::LayerPass>,
+    /// How high the folders in the layer are; None until they were drawn once.
+    layer_height: Option<f32>,
     selected_drive_root: Option<String>,
     tree_expanded: HashSet<String>,
     tree_children_cache: HashMap<String, Vec<(String, String)>>,
@@ -734,6 +738,8 @@ impl HanapApp {
             system_drives,
             known_folders,
             folders_layer: None,
+            layer_pass: None,
+            layer_height: None,
             selected_drive_root: None,
             tree_expanded,
             tree_children_cache: HashMap::new(),
@@ -1697,19 +1703,23 @@ impl HanapApp {
             }
 
             // Dispatch to all 8 Windows Explorer view modes (each wires its own empty-space context menu)
-            match self.config.view_mode {
-                ViewMode::Details => self.ui_details_view(ctx, ui),
-                ViewMode::List => self.ui_compact_list_view(ctx, ui),
-                ViewMode::Tiles => self.ui_tiles_view(ctx, ui),
-                ViewMode::Content => self.ui_content_view(ctx, ui),
-                ViewMode::ExtraLargeIcons
-                | ViewMode::LargeIcons
-                | ViewMode::MediumIcons
-                | ViewMode::SmallIcons => self.ui_icon_grid_view(ctx, ui),
-            }
+            self.ui_current_view(ctx, ui);
         });
     }
 
+    /// The file list in the view that is set (the Folders layer uses this too).
+    fn ui_current_view(&mut self, ctx: &Context, ui: &mut egui::Ui) {
+        match self.config.view_mode {
+            ViewMode::Details => self.ui_details_view(ctx, ui),
+            ViewMode::List => self.ui_compact_list_view(ctx, ui),
+            ViewMode::Tiles => self.ui_tiles_view(ctx, ui),
+            ViewMode::Content => self.ui_content_view(ctx, ui),
+            ViewMode::ExtraLargeIcons
+            | ViewMode::LargeIcons
+            | ViewMode::MediumIcons
+            | ViewMode::SmallIcons => self.ui_icon_grid_view(ctx, ui),
+        }
+    }
 }
 
 impl eframe::App for HanapApp {

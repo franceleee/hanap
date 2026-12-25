@@ -113,6 +113,7 @@ impl HanapApp {
                     });
                 }
             });
+            self.note_layer_height(out.content_size.y);
             out_metrics = Some((out.state.offset.y, out.inner_rect.height()));
         });
 
@@ -199,6 +200,7 @@ impl HanapApp {
                     ui.add_space(4.0);
                 }
             });
+            self.note_layer_height(out.content_size.y);
             out_metrics = Some((out.state.offset.y, out.inner_rect.height()));
         });
 
@@ -491,6 +493,7 @@ impl HanapApp {
                     self.finish_item_interactions(ctx, ui, idx, &rec, rect, cb_rect, &resp, &mut actions);
                 }
             });
+            self.note_layer_height(out.content_size.y);
             out_metrics = Some((out.state.offset.y, out.inner_rect.height()));
         });
 
@@ -592,7 +595,7 @@ impl HanapApp {
         let mut scroll_bg: Option<egui::Response> = None;
         let mut out_metrics: Option<(f32, f32)> = None;
 
-        if self.config.group_by == GroupBy::None {
+        if self.one_flat_list() {
             let total_items = self.search_tabs[self.active_search_tab].results.len();
             let total_rows = (total_items + cols - 1) / cols;
 
@@ -639,6 +642,7 @@ impl HanapApp {
                         ui.add_space(4.0);
                     }
                 });
+                self.note_layer_height(out.content_size.y);
                 out_metrics = Some((out.state.offset.y, out.inner_rect.height()));
             });
         } else {
@@ -702,12 +706,13 @@ impl HanapApp {
                         }
                     }
                 });
+                self.note_layer_height(out.content_size.y);
                 out_metrics = Some((out.state.offset.y, out.inner_rect.height()));
             });
         }
 
         if let Some((off_y, vp_h)) = out_metrics {
-            let bounds = if self.config.group_by == GroupBy::None {
+            let bounds = if self.one_flat_list() {
                 self.selected_index().map(|i| {
                     let r = i / cols;
                     (r as f32 * row_step, (r + 1) as f32 * row_step)

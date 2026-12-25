@@ -1,4 +1,4 @@
-# Hanap 1.0.26 Guide
+# Hanap 1.0.27 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -155,7 +155,7 @@ Eight views: Extra large, Large, Medium and Small icons, List, Details, Tiles an
 
 Details shows columns you can sort, resize and choose (Columns button). Icon views show pictures and video frames as thumbnails. Group lets you group by type, date, size and more; a group you fold stays folded until you open it again. Folders and files are mixed and Sort by decides the order. To keep folders above files whatever the sort or group, turn on Folders on top under Sort & Group or right-click, Sort by.
 
-Folders in one entry, in the same two menus, puts the subfolders of a folder behind one Folders row above the files. Click the row and the folders open in a layer over the window; click one to go there (middle-click: in a new tab), or click beside it or press Esc to close it. Click Name or the date in the layer to sort the folders; the files keep their own sort. The row is only on screen: nothing on the disk is made or moved, and Select all takes only the files. A folder you just made stays in the list so you can name it. A folder without files, and search results, show everything as usual. Right-click empty space for the same View, Sort by and Group by menus.
+Folders in one entry, in the same two menus, puts the subfolders of a folder behind one Folders row above the files. Click the row and the folders open in a layer over the window, in the same view as the folder (icons, tiles, details and so on); click one to go there (middle-click: in a new tab), or click beside it or press Esc to close it. Click Name or Date modified in the layer, or any column title in Details, to sort the folders; the files keep their own sort. The row is only on screen: nothing on the disk is made or moved, and Select all takes only the files. A folder you just made stays in the list so you can name it. A folder without files, and search results, show everything as usual. Right-click empty space for the same View, Sort by and Group by menus.
 
 *Also searched as: change view, list view, details view, thumbnails, folders first, folders on top, folders in one entry, virtual folder, hide folders*
 

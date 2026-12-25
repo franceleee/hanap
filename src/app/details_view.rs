@@ -211,7 +211,7 @@ impl HanapApp {
                         .restore_scroll_y
                         .take();
 
-                    if self.config.group_by == GroupBy::None {
+                    if self.one_flat_list() {
                         let total_rows =
                             self.search_tabs[self.active_search_tab].results.len();
                         ui.push_id("details_flat_scroll", |ui| {
@@ -252,6 +252,7 @@ impl HanapApp {
                                     );
                                 }
                             });
+                            self.note_layer_height(out.content_size.y);
                             scroll_out_metrics =
                                 Some((out.state.offset.y, out.inner_rect.height()));
                         });
@@ -320,6 +321,7 @@ impl HanapApp {
                                     }
                                 }
                             });
+                            self.note_layer_height(out.content_size.y);
                             scroll_out_metrics =
                                 Some((out.state.offset.y, out.inner_rect.height()));
                         });
@@ -328,7 +330,7 @@ impl HanapApp {
         });
 
         if let Some((off_y, vp_h)) = scroll_out_metrics {
-            let bounds = if self.config.group_by == GroupBy::None {
+            let bounds = if self.one_flat_list() {
                 self.selected_index()
                     .map(|i| (i as f32 * row_height, (i + 1) as f32 * row_height))
             } else {

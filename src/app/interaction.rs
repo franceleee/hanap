@@ -208,6 +208,9 @@ impl HanapApp {
         ctx: &Context,
         scroll_bg: Option<egui::Response>,
     ) {
+        if self.layer_pass.is_some() {
+            return;
+        }
         if let Some(ref bg) = scroll_bg {
             if bg.drag_started_by(egui::PointerButton::Primary)
                 && self.dragging_paths.is_none()
@@ -285,6 +288,9 @@ impl HanapApp {
         viewport_h: f32,
         target_bounds: Option<(f32, f32)>,
     ) {
+        if self.layer_pass.is_some() {
+            return;
+        }
         let tab = &mut self.search_tabs[self.active_search_tab];
         tab.scroll_y = out_offset;
         if tab.scroll_to_selected {
@@ -306,7 +312,7 @@ impl HanapApp {
         is_selected: bool,
         hovered: bool,
     ) -> Option<egui::Rect> {
-        if !self.config.show_item_checkboxes {
+        if !self.config.show_item_checkboxes || self.layer_pass.is_some() {
             return None;
         }
         if !is_selected && !hovered {
@@ -369,6 +375,19 @@ impl HanapApp {
         resp: &egui::Response,
         actions: &mut Vec<ItemAction>,
     ) {
+        // In the Folders layer one click goes there; nothing is selected or dragged.
+        if let Some(pass) = &mut self.layer_pass {
+            if resp.hovered() {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                pass.go = Some(rec.path.clone());
+            } else if resp.middle_clicked() {
+                pass.new_tab = Some(rec.path.clone());
+            }
+            folder_menu(resp, &rec.path, &self.drive_cmds);
+            return;
+        }
         self.frame_item_rects.push((rec.path.clone(), rect));
 
         let single = self.config.single_click_open;
