@@ -65,7 +65,8 @@ impl HanapApp {
         let row = ui_icons::sidebar_row(ui, Icon::Folder, &format!("Folders ({count})"), self.folders_layer.is_some())
             .on_hover_text("Show the folders in here. This row is only on screen, not on the disk");
         ui.add_space(4.0);
-        if row.clicked() {
+        let rested = self.folders_layer.is_none() && self.rests_on("folders row", row.rect);
+        if row.clicked() || rested {
             self.folders_layer = Some(here);
             self.layer_height = None;
         }

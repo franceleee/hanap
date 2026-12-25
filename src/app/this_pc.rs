@@ -94,6 +94,7 @@ impl HanapApp {
                                             ui.id().with(("this_pc_folder", &kf.name)),
                                             egui::Sense::click(),
                                         );
+                                        self.drop_spots.push(folder_spot(ui, resp.rect, &kf.path));
                                         if resp.hovered() {
                                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                             if !is_sel {
@@ -144,6 +145,11 @@ impl HanapApp {
                                     ui.id().with("this_pc_recycle_bin"),
                                     egui::Sense::click(),
                                 );
+                                self.drop_spots.push(Spot {
+                                    rect: rb_click.rect.intersect(ui.clip_rect()),
+                                    place: Place::RecycleBin,
+                                    on_top: false,
+                                });
                                 if rb_click.hovered() {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                     ui.painter().rect_filled(
@@ -334,6 +340,7 @@ impl HanapApp {
                                         ui.id().with(("this_pc_drive", &drv.root_path)),
                                         egui::Sense::click(),
                                     );
+                                    self.drop_spots.push(folder_spot(ui, resp.rect, &drv.root_path));
                                     if resp.hovered() {
                                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                         if !is_sel {

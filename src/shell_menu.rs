@@ -206,6 +206,11 @@ impl ShellMenu {
     }
 
     #[cfg(test)]
+    pub fn asked_count(&self) -> usize {
+        self.lock().asked.len()
+    }
+
+    #[cfg(test)]
     fn show_for_test(&self, popup: Popup) {
         let mut shared = self.lock();
         self.send(&mut shared, Request::Show { id: 1, popup }).unwrap();

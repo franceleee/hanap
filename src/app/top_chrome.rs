@@ -29,6 +29,7 @@ impl HanapApp {
         let mut switch_to: Option<usize> = None;
         let mut close_idx: Option<usize> = None;
         let mut add_new_tab = false;
+        let mut tab_rects: Vec<egui::Rect> = Vec::new();
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -39,7 +40,7 @@ impl HanapApp {
                 } else {
                     (theme::bg_panel(), egui::Stroke::new(1.0_f32, theme::border_hairline()))
                 };
-                egui::Frame::none()
+                let shown = egui::Frame::none()
                     .fill(fill)
                     .stroke(stroke)
                     .rounding(0.0)
@@ -67,12 +68,21 @@ impl HanapApp {
                             }
                         });
                     });
+                tab_rects.push(shown.response.rect);
+                if let Some(folder) = tab.current_folder() {
+                    self.drop_spots.push(folder_spot(ui, shown.response.rect, folder));
+                }
             }
 
             if ui_icons::mini_button(ui, Icon::Plus, "New Seeker Tab (Ctrl+T)", true).clicked() {
                 add_new_tab = true;
             }
         });
+
+        // Resting on a tab during a drag brings it to the front.
+        if let Some(i) = self.rested_on_tab(&tab_rects) {
+            switch_to = Some(i);
+        }
 
         if let Some(i) = switch_to {
             self.active_search_tab = i;
@@ -101,8 +111,7 @@ impl HanapApp {
         let mut nav_crumb: Option<TabLocation> = None;
         let mut new_tab_crumb: Option<TabLocation> = None;
         let mut typed_path_submit: Option<String> = None;
-        let is_dragging = self.dragging_paths.is_some();
-        let mut drop_target: Option<String> = None;
+        let mut spots: Vec<Spot> = Vec::new();
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -292,14 +301,7 @@ impl HanapApp {
                                         let btn_resp = ui
                                             .add(egui::Button::new(seg_name).frame(false))
                                             .on_hover_text(&seg_path);
-                                        if is_dragging && btn_resp.hovered() {
-                                            drop_target = Some(seg_path.clone());
-                                            ui.painter().rect_stroke(
-                                                btn_resp.rect,
-                                                0.0,
-                                                egui::Stroke::new(1.0_f32, theme::accent()),
-                                            );
-                                        }
+                                        spots.push(folder_spot(ui, btn_resp.rect, &seg_path));
                                         folder_menu(&btn_resp, &seg_path, &self.drive_cmds);
                                         if btn_resp.clicked() {
                                             nav_crumb = Some(TabLocation::Folder(seg_path.clone()));
@@ -505,9 +507,7 @@ impl HanapApp {
             });
         });
 
-        if let Some(dt) = drop_target {
-            self.drop_target_folder = Some(dt);
-        }
+        self.drop_spots.append(&mut spots);
         if do_back {
             self.go_back();
         }

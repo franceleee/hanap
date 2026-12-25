@@ -10,8 +10,8 @@ impl HanapApp {
         let mut nav_target: Option<TabLocation> = None;
         let mut new_tab_target: Option<TabLocation> = None;
         let mut open_recycle = false;
-        let is_dragging = self.dragging_paths.is_some();
-        let mut drop_target: Option<String> = None;
+        // Drop places and unfolded folders of this frame.
+        let mut spots: Vec<Spot> = Vec::new();
         let mut swap_sections: Option<(usize, usize)> = None;
 
         let active_loc = self.search_tabs[self.active_search_tab].location.clone();
@@ -74,6 +74,13 @@ impl HanapApp {
                                 )
                                 .frame(false),
                             );
+                            if section == SidebarSection::QuickAccess {
+                                spots.push(Spot {
+                                    rect: hdr_resp.rect.with_max_x(ui.max_rect().right()).intersect(ui.clip_rect()),
+                                    place: Place::QuickAccess,
+                                    on_top: false,
+                                });
+                            }
                             if hdr_resp.clicked() {
                                 state.toggle(ui);
                                 fold_clicked = true;
@@ -123,8 +130,7 @@ impl HanapApp {
                                         ui,
                                         &active_loc,
                                         active_folder_lower.as_deref(),
-                                        is_dragging,
-                                        &mut drop_target,
+                                        &mut spots,
                                         &mut nav_target,
                                         &mut new_tab_target,
                                         &mut open_recycle,
@@ -135,8 +141,7 @@ impl HanapApp {
                                         ui,
                                         &active_loc,
                                         active_folder_lower.as_deref(),
-                                        is_dragging,
-                                        &mut drop_target,
+                                        &mut spots,
                                         &mut nav_target,
                                         &mut new_tab_target,
                                     );
@@ -145,6 +150,9 @@ impl HanapApp {
                         });
                     }
                     ui.add_space(8.0);
+                    if !preview {
+                        self.scroll_tree_while_dragging(ui);
+                    }
                 });
         });
 
@@ -154,9 +162,7 @@ impl HanapApp {
                 let _ = self.config.save();
             }
         }
-        if let Some(dt) = drop_target {
-            self.drop_target_folder = Some(dt);
-        }
+        self.drop_spots.append(&mut spots);
         if open_recycle {
             if let Err(e) = open_recycle_bin() {
                 self.status_line = e;
@@ -176,8 +182,7 @@ impl HanapApp {
         ui: &mut egui::Ui,
         active_loc: &TabLocation,
         active_folder_lower: Option<&str>,
-        is_dragging: bool,
-        drop_target: &mut Option<String>,
+        spots: &mut Vec<Spot>,
         nav_target: &mut Option<TabLocation>,
         new_tab_target: &mut Option<TabLocation>,
         open_recycle: &mut bool,
@@ -193,14 +198,7 @@ impl HanapApp {
             let is_sel = active_folder_lower == Some(kf.path.to_ascii_lowercase().as_str());
             let resp = ui_icons::sidebar_row(ui, Icon::Folder, &kf.name, is_sel)
                 .on_hover_text(&kf.path);
-            if is_dragging && resp.hovered() {
-                *drop_target = Some(kf.path.clone());
-                ui.painter().rect_stroke(
-                    resp.rect,
-                    0.0,
-                    egui::Stroke::new(1.0_f32, theme::accent()),
-                );
-            }
+            spots.push(folder_spot(ui, resp.rect, &kf.path));
             if resp.clicked() {
                 *nav_target = Some(TabLocation::Folder(kf.path.clone()));
             }
@@ -217,14 +215,7 @@ impl HanapApp {
                 .and_then(|s| s.to_str())
                 .unwrap_or(pf.as_str());
             let resp = ui_icons::sidebar_row(ui, Icon::Pin, short, is_sel).on_hover_text(pf);
-            if is_dragging && resp.hovered() {
-                *drop_target = Some(pf.clone());
-                ui.painter().rect_stroke(
-                    resp.rect,
-                    0.0,
-                    egui::Stroke::new(1.0_f32, theme::accent()),
-                );
-            }
+            spots.push(folder_spot(ui, resp.rect, &pf));
             if resp.clicked() {
                 *nav_target = Some(TabLocation::Folder(pf.clone()));
             }
@@ -234,7 +225,9 @@ impl HanapApp {
             folder_menu(&resp, pf, &self.drive_cmds);
         }
 
-        if ui_icons::sidebar_row(ui, Icon::Trash, "Recycle Bin", false).clicked() {
+        let bin = ui_icons::sidebar_row(ui, Icon::Trash, "Recycle Bin", false);
+        spots.push(Spot { rect: bin.rect.intersect(ui.clip_rect()), place: Place::RecycleBin, on_top: false });
+        if bin.clicked() {
             *open_recycle = true;
         }
     }
@@ -245,8 +238,7 @@ impl HanapApp {
         ui: &mut egui::Ui,
         active_loc: &TabLocation,
         active_folder_lower: Option<&str>,
-        is_dragging: bool,
-        drop_target: &mut Option<String>,
+        spots: &mut Vec<Spot>,
         nav_target: &mut Option<TabLocation>,
         new_tab_target: &mut Option<TabLocation>,
     ) {
@@ -283,6 +275,7 @@ impl HanapApp {
 
         let mut toggle_expand: Option<String> = None;
         let mut load_children: Vec<String> = Vec::new();
+        let first_spot = spots.len();
         for (root_path, label, usage_ratio) in root_items {
             self.render_tree_node(
                 ui,
@@ -292,13 +285,19 @@ impl HanapApp {
                 usage_ratio,
                 0,
                 active_folder_lower,
-                is_dragging,
-                drop_target,
+                spots,
                 nav_target,
                 new_tab_target,
                 &mut toggle_expand,
                 &mut load_children,
             );
+        }
+
+        // Resting on a folded folder during a drag unfolds it, as in Explorer.
+        if let Some(path) = self.rested_on(&spots[first_spot..]) {
+            if !self.tree_expanded.contains(&path) {
+                toggle_expand = Some(path);
+            }
         }
 
         // Unfolded folders drawn without their subfolders listed yet (remembered from last
@@ -347,8 +346,7 @@ impl HanapApp {
         usage_ratio: Option<f32>,
         depth: usize,
         active_lower: Option<&str>,
-        is_dragging: bool,
-        drop_target: &mut Option<String>,
+        spots: &mut Vec<Spot>,
         nav_target: &mut Option<TabLocation>,
         new_tab_target: &mut Option<TabLocation>,
         toggle_expand: &mut Option<String>,
@@ -374,14 +372,7 @@ impl HanapApp {
                 *toggle_expand = Some(path.to_string());
             }
             let resp = ui_icons::sidebar_row(ui, icon, label, is_selected).on_hover_text(path);
-            if is_dragging && resp.hovered() {
-                *drop_target = Some(path.to_string());
-                ui.painter().rect_stroke(
-                    resp.rect,
-                    0.0,
-                    egui::Stroke::new(1.0_f32, theme::accent()),
-                );
-            }
+            spots.push(folder_spot(ui, resp.rect, path));
             if resp.clicked() {
                 *nav_target = Some(TabLocation::Folder(path.to_string()));
             }
@@ -431,8 +422,7 @@ impl HanapApp {
                         None,
                         depth + 1,
                         active_lower,
-                        is_dragging,
-                        drop_target,
+                        spots,
                         nav_target,
                         new_tab_target,
                         toggle_expand,

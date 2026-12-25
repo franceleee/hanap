@@ -62,8 +62,8 @@ impl HanapApp {
             return;
         }
         if let Some(ref bg) = scroll_bg {
+            self.scroll_list_while_dragging(ctx, bg.rect);
             if bg.drag_started_by(egui::PointerButton::Primary)
-                && self.dragging_paths.is_none()
                 && !ctx.input(|i| i.modifiers.alt)
             {
                 if let Some(pos) = bg.interact_pointer_pos().or_else(|| ctx.pointer_interact_pos()) {
@@ -230,6 +230,11 @@ impl HanapApp {
             if resp.hovered() {
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             }
+            self.drop_spots.push(Spot {
+                rect: rect.intersect(ui.clip_rect()),
+                place: Place::Folder(rec.path.clone()),
+                on_top: true,
+            });
             if resp.clicked() {
                 pass.go = Some(rec.path.clone());
             } else if resp.middle_clicked() {
@@ -278,91 +283,6 @@ impl HanapApp {
         if resp.middle_clicked() && rec.is_dir {
             actions.push(ItemAction::OpenFolderInNewTab(rec.path.clone()));
         }
-        if resp.drag_started_by(egui::PointerButton::Primary) && self.dragging_paths.is_none() {
-            let tab = &self.search_tabs[self.active_search_tab];
-            let paths = if tab.selected_paths.contains(&rec.path) {
-                tab.selected_paths.iter().cloned().collect()
-            } else {
-                vec![rec.path.clone()]
-            };
-            if !paths.is_empty() {
-                self.dragging_paths = Some(paths);
-            }
-        }
-        if rec.is_dir {
-            let is_valid_drop = self.dragging_paths.as_ref().is_some_and(|srcs| {
-                !srcs.iter().any(|s| s.eq_ignore_ascii_case(&rec.path))
-            });
-            if is_valid_drop && ctx.pointer_latest_pos().is_some_and(|p| rect.contains(p)) {
-                ui.painter().rect_stroke(
-                    rect,
-                    0.0,
-                    egui::Stroke::new(2.0_f32, theme::accent()),
-                );
-                self.drop_target_folder = Some(rec.path.clone());
-            }
-        }
-    }
-
-    /// Hands an item drag that left the window to Windows, so other programs can take the
-    /// files, and reports how it ended.
-    #[cfg(windows)]
-    pub(super) fn drag_files_out(&mut self, paths: Vec<String>) {
-        use crate::drag_out::{drag_out, DragOutResult};
-        self.dragging_paths = None;
-        self.drop_target_folder = None;
-        let items = if paths.len() == 1 {
-            "1 item".to_string()
-        } else {
-            format!("{} items", paths.len())
-        };
-        match drag_out(&paths) {
-            Ok(DragOutResult::Dropped { back_on_hanap: true }) => {
-                self.status_line = format!(
-                    "Dropped {} back onto Hanap: nothing was moved. To move files into a folder, keep the pointer inside Hanap while dragging.",
-                    items
-                );
-                self.drag_out_returned = Some((paths, Instant::now()));
-            }
-            Ok(DragOutResult::Dropped { back_on_hanap: false }) => {
-                self.status_line = format!(
-                    "Dropped {} outside Hanap. The program there decides whether it copies or moves them.",
-                    items
-                );
-                // A move by the other program takes the files out of this folder.
-                self.refresh_active_tab();
-            }
-            Ok(DragOutResult::Cancelled) => {
-                self.status_line = "Drag cancelled.".to_string();
-            }
-            Err(e) => {
-                self.status_line = format!("Could not drag the files out of Hanap: {}", e);
-            }
-        }
-    }
-
-    #[cfg(not(windows))]
-    pub(super) fn drag_files_out(&mut self, _paths: Vec<String>) {
-        self.dragging_paths = None;
-        self.drop_target_folder = None;
-    }
-
-    /// True when an outside drop is Hanap's own drag that was dropped back onto its window.
-    pub(super) fn is_own_drag_coming_back(&mut self, dropped: &[String]) -> bool {
-        let Some((sent, at)) = self.drag_out_returned.take() else {
-            return false;
-        };
-        if at.elapsed() > std::time::Duration::from_secs(5) || sent.len() != dropped.len() {
-            return false;
-        }
-        let key = |v: &[String]| {
-            let mut k: Vec<String> = v
-                .iter()
-                .map(|p| p.replace('/', "\\").trim_end_matches('\\').to_lowercase())
-                .collect();
-            k.sort();
-            k
-        };
-        key(&sent) == key(dropped)
+        self.item_drag_and_drop(ui, idx, rec, rect, resp);
     }
 }

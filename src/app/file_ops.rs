@@ -332,9 +332,9 @@ impl HanapApp {
     }
 
     /// Paste and drop. Windows itself asks about equal names and shows the progress.
-    pub(super) fn start_transfer(&mut self, sources: Vec<String>, dest_dir: String, is_cut: bool) {
+    pub(super) fn start_transfer(&mut self, sources: Vec<String>, dest_dir: String, is_cut: bool) -> Option<u64> {
         if sources.is_empty() {
-            return;
+            return None;
         }
         let dest = normalize_windows_path(&dest_dir);
         let job = if is_cut {
@@ -342,11 +342,11 @@ impl HanapApp {
         } else {
             FileJob::Copy { sources, dest }
         };
-        self.start_file_job(job, JobKind::New);
+        Some(self.start_file_job(job, JobKind::New))
     }
 
     /// Hands the work to Windows. on_file_job_done hears how it went.
-    pub(super) fn start_file_job(&mut self, job: FileJob, kind: JobKind) {
+    pub(super) fn start_file_job(&mut self, job: FileJob, kind: JobKind) -> u64 {
         let id = self.next_file_job;
         self.next_file_job += 1;
         let (tx, ctx) = (self.bg_tx.clone(), self.shell_menu.ctx());
@@ -355,9 +355,12 @@ impl HanapApp {
             ctx.request_repaint();
         });
         self.file_jobs.insert(id, (job, kind));
+        id
     }
 
     pub(super) fn on_file_job_done(&mut self, id: u64, report: FileReport) {
+        // The program the files came from may go on now.
+        self.drop_receipts.remove(&id);
         let Some((job, kind)) = self.file_jobs.remove(&id) else {
             return;
         };
@@ -487,10 +490,12 @@ impl HanapApp {
                 self.after_rename(old_path, &new, kind);
             }
             // The name is taken, the file is in use, or it needs an administrator: Windows asks.
-            Err(_) => self.start_file_job(
-                FileJob::Rename { path: old_path.to_string(), name: trimmed.to_string() },
-                kind,
-            ),
+            Err(_) => {
+                self.start_file_job(
+                    FileJob::Rename { path: old_path.to_string(), name: trimmed.to_string() },
+                    kind,
+                );
+            }
         }
     }
 
@@ -567,7 +572,9 @@ impl HanapApp {
             }
         };
         match job {
-            Some(job) => self.start_file_job(job, JobKind::Undo(op)),
+            Some(job) => {
+                self.start_file_job(job, JobKind::Undo(op));
+            }
             None => self.status_line = format!("Cannot undo {what}: the files are no longer there."),
         }
     }
@@ -604,7 +611,9 @@ impl HanapApp {
                 .map(|dir| FileJob::NewFolder { dir, name: file_name_of(path) }),
         };
         match job {
-            Some(job) => self.start_file_job(job, JobKind::Redo(op)),
+            Some(job) => {
+                self.start_file_job(job, JobKind::Redo(op));
+            }
             None => self.status_line = format!("Cannot redo {what}: the files are no longer there."),
         }
     }
@@ -620,10 +629,12 @@ impl HanapApp {
         match create_new_folder(Path::new(&dir)) {
             Ok(path) => self.after_new_folder(normalize_windows_path(&path.to_string_lossy())),
             // Perhaps it needs an administrator: Windows asks, or says why not.
-            Err(_) => self.start_file_job(
-                FileJob::NewFolder { dir, name: "New folder".to_string() },
-                JobKind::New,
-            ),
+            Err(_) => {
+                self.start_file_job(
+                    FileJob::NewFolder { dir, name: "New folder".to_string() },
+                    JobKind::New,
+                );
+            }
         }
     }
 

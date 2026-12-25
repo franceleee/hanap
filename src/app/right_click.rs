@@ -17,14 +17,29 @@ fn press_id() -> egui::Id {
 /// A new right press: forget what the last one was on. Once per frame, before anything is drawn.
 pub(super) fn note_right_press(ctx: &Context) {
     if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary)) {
-        ctx.data_mut(|d| d.remove::<egui::Id>(press_id()));
+        ctx.data_mut(|d| {
+            d.remove::<egui::Id>(press_id());
+            d.remove::<bool>(press_id());
+        });
     }
+}
+
+/// This press became a drag (dragging.rs): no menu when it ends.
+pub(super) fn right_press_is_drag(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(press_id(), true));
+}
+
+pub(super) fn right_press_was_drag(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(press_id())) == Some(true)
 }
 
 /// Right button pressed and let go on this, and nothing on top of it. egui's own test fails when
 /// the hand slips a few pixels or the button is held for a moment; then no menu opened.
 pub(super) fn right_clicked(resp: &egui::Response) -> bool {
     let ctx = &resp.ctx;
+    if right_press_was_drag(ctx) {
+        return false;
+    }
     if resp.is_pointer_button_down_on() && ctx.input(|i| i.pointer.secondary_down()) {
         ctx.data_mut(|d| d.insert_temp(press_id(), resp.id));
     }

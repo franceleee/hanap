@@ -1,6 +1,6 @@
 [package]
 name = "hanap"
-version = "1.0.29"
+version = "1.0.30"
 edition = "2021"
 description = "Fast Windows file & video search with SQLite, single-frame previews, duplicate finder, and SQL learning playground"
 
@@ -45,6 +45,10 @@ windows = { version = "0.58", features = [
 windows-core = "0.58"
 # The window handle, to remember its size and place (window_place.rs).
 raw-window-handle = "0.6"
+
+[dev-dependencies]
+# The same as eframe uses; only to open a window from a test (drag_drop_tests.rs).
+winit = "0.30"
 
 [build-dependencies]
 winresource = "0.1"

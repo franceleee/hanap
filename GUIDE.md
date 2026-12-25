@@ -1,4 +1,4 @@
-# Hanap 1.0.29 Guide
+# Hanap 1.0.30 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -229,11 +229,13 @@ Buttons that cannot act right now are dimmed and stay in place (for example Past
 
 ### Copy, cut, paste, move
 
-Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes into the open folder. Dragging files onto a folder moves them; dragging them out of the window hands them to other programs.
+Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes into the open folder. Drag files anywhere, as in Explorer: Ctrl copies, Shift moves, the right button asks.
 
 Paste works with files copied in Windows Explorer too, and files copied in Hanap can be pasted in Explorer. Windows does the work, just as in Explorer: its own progress window with Pause and Cancel, its own question when a name is taken (Replace, Skip or Compare), and its administrator question for protected folders. Folders with the same name are merged. Files keep their dates. You can keep using Hanap meanwhile and start more copies; closing Hanap does not break off a copy. What you pasted is selected afterwards.
 
-Drag files out of Hanap's window to drop them into a browser, a chat app, an editor, Explorer or the desktop. Once the pointer leaves the window, Windows carries the drag just as it does from Explorer, and the program you drop on decides whether it copies or moves the files. Esc cancels. Dropping them back onto Hanap does nothing; to move files into a folder, keep the pointer inside Hanap while you drag.
+Dragging works as in Explorer, inside Hanap, between Hanap windows, and to and from Explorer, the desktop and other programs. On the same drive a drag moves, to another drive it copies. Ctrl copies, Shift moves, Alt (or Ctrl+Shift) makes a shortcut; the text at the pointer says what will happen. Drag with the right button for a menu: Copy here, Move here, Create shortcuts here, plus what programs like 7-Zip add. Esc cancels.
+
+Drop on folders, drives, the address bar, tabs, the panels on the left, a program (opens the file with it), a zip (adds it) or the Recycle Bin. Drop a folder on the Quick Access title to pin it. Near the top or bottom edge the list scrolls; resting on a tab, a folder in the tree or the Folders row opens it. Undo works after a drop, except for shortcuts and what Windows puts in a zip.
 
 *Also searched as: copy files, move files, paste, drag and drop, duplicate name, drag out, drag to another program, drag into browser, upload file, drag to discord*
 

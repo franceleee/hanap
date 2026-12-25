@@ -6,6 +6,8 @@ mod art;
 mod config;
 mod db;
 #[cfg(windows)]
+mod drag_drop;
+#[cfg(windows)]
 mod drag_out;
 mod drive_release;
 mod duplicates;

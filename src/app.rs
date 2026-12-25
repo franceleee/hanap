@@ -17,6 +17,7 @@ use crate::db::{
 };
 use crate::drive_release::HeldWatcher;
 use crate::duplicates::{is_excluded, load_duplicate_groups, run_duplicate_scan_in_background};
+use crate::drag_drop::{DragDrop, Place, Spot};
 use crate::file_engine::{self, FileJob, FileReport, Pair};
 use crate::flourish::SeasonalFlourish;
 use crate::models::{
@@ -68,6 +69,7 @@ mod settings_tab;
 mod live_search;
 mod columns;
 mod right_click;
+mod dragging;
 mod drive_menu;
 mod folder_views;
 mod gathered;
@@ -88,12 +90,15 @@ mod appearance_probe;
 mod rename_probe;
 #[cfg(test)]
 mod undo_probe;
+#[cfg(test)]
+mod drag_probe;
 mod loader;
 mod perf;
 use live_search::*;
 use loader::*;
 use columns::*;
 use right_click::*;
+use dragging::folder_spot;
 use folder_views::has_own_view;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -436,11 +441,14 @@ pub struct HanapApp {
     marquee_start: Option<egui::Pos2>,
     marquee_additive: bool,
     frame_item_rects: Vec<(String, egui::Rect)>,
-    dragging_paths: Option<Vec<String>>,
-    drop_target_folder: Option<String>,
-    /// Files dragged out of the window and dropped back onto it (ignored when Windows delivers
-    /// them as an outside drop).
-    drag_out_returned: Option<(Vec<String>, Instant)>,
+    /// Drag and drop, run by Windows (drag_drop.rs, app/dragging.rs).
+    drag_drop: DragDrop,
+    /// What files can be dropped on, collected while a frame is drawn.
+    drop_spots: Vec<Spot>,
+    /// What the pointer rests on during a drag, and since when.
+    drag_rest: Option<(String, Instant)>,
+    /// Drops from other programs that are still being copied, by file job.
+    drop_receipts: HashMap<u64, crate::drag_drop::Receipt>,
     /// Which folder view is on screen (universal or a folder's own).
     view_keeper: crate::folder_view::ViewKeeper,
     dragging_col: Option<usize>,
@@ -588,6 +596,9 @@ impl HanapApp {
             let (place, maximized) = WindowPlace::start(handle.hwnd.get(), &dir, others_open);
             app.window_place = Some(place);
             app.main_window = handle.hwnd.get();
+            if let Err(e) = app.drag_drop.attach(app.main_window, &cc.egui_ctx) {
+                app.status_line = e;
+            }
             if maximized {
                 cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
             }
@@ -776,9 +787,10 @@ impl HanapApp {
             marquee_start: None,
             marquee_additive: false,
             frame_item_rects: Vec::new(),
-            dragging_paths: None,
-            drop_target_folder: None,
-            drag_out_returned: None,
+            drag_drop: DragDrop::default(),
+            drop_spots: Vec::new(),
+            drag_rest: None,
+            drop_receipts: HashMap::new(),
             view_keeper: Default::default(),
             dragging_col: None,
             address_suggestions: Vec::new(),
@@ -1080,9 +1092,7 @@ impl HanapApp {
 
         self.last_item_rects = std::mem::take(&mut self.frame_item_rects);
         note_right_press(ctx);
-        if self.dragging_paths.is_some() {
-            self.drop_target_folder = None;
-        }
+        self.begin_drag_frame();
 
         let modal_open = self.drive_rename.is_some()
             || self.eject_busy.is_some()
@@ -1429,121 +1439,7 @@ impl HanapApp {
             }
         }
 
-        // External file drop from Windows into active folder
-        if self.active_tab == ActiveTab::Explorer && !modal_open {
-            let dropped: Vec<String> = ctx.input(|i| {
-                i.raw
-                    .dropped_files
-                    .iter()
-                    .filter_map(|f| f.path.as_ref().map(|p| p.to_string_lossy().to_string()))
-                    .collect()
-            });
-            if !dropped.is_empty() && self.is_own_drag_coming_back(&dropped) {
-                // Already reported when the drag ended.
-            } else if !dropped.is_empty() {
-                if let Some(dir) = self.search_tabs[self.active_search_tab]
-                    .current_folder()
-                    .map(|s| s.to_string())
-                {
-                    self.start_transfer(dropped, dir, false);
-                }
-            } else if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
-                if let Some(dir) = self.search_tabs[self.active_search_tab].current_folder() {
-                    let painter = ctx.layer_painter(egui::LayerId::new(
-                        egui::Order::Foreground,
-                        egui::Id::new("ext_drop_hint"),
-                    ));
-                    if let Some(pos) = ctx.pointer_latest_pos() {
-                        let text = format!("📥 Drop to copy into {}", dir);
-                        let rect = egui::Rect::from_min_size(
-                            pos + Vec2::new(14.0, 14.0),
-                            Vec2::new(280.0, 28.0),
-                        );
-                        painter.rect_filled(rect, 0.0, theme::bg_selected());
-                        painter.rect_stroke(
-                            rect,
-                            0.0,
-                            egui::Stroke::new(1.0_f32, theme::accent()),
-                        );
-                        painter.text(
-                            rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            text,
-                            egui::FontId::proportional(13.0),
-                            theme::text_strong(),
-                        );
-                    }
-                }
-            }
-        }
-
-        // Internal drag-and-drop floating pill & release handling
-        if let Some(dragged) = self.dragging_paths.clone() {
-            let primary_down = ctx.input(|i| i.pointer.primary_down());
-            let ctrl_held = ctx.input(|i| i.modifiers.ctrl);
-            let left_window = primary_down
-                && ctx
-                    .input(|i| i.pointer.latest_pos())
-                    .map_or(true, |p| !ctx.screen_rect().contains(p));
-            if left_window {
-                // Out of Hanap's window: Windows carries the drag on to other programs.
-                self.drag_files_out(dragged);
-            } else if primary_down {
-                if let Some(pos) = ctx.pointer_latest_pos() {
-                    let label = if let Some(ref dest) = self.drop_target_folder {
-                        let cross_drive = dragged.first().is_some_and(|s| {
-                            !extract_drive_label(Path::new(s))
-                                .eq_ignore_ascii_case(&extract_drive_label(Path::new(dest)))
-                        });
-                        let verb = if ctrl_held || cross_drive {
-                            "Copy"
-                        } else {
-                            "Move"
-                        };
-                        let dest_name = Path::new(dest)
-                            .file_name()
-                            .and_then(|s| s.to_str())
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or(dest.as_str());
-                        format!("{} {} item(s) → {}", verb, dragged.len(), dest_name)
-                    } else {
-                        format!("Dragging {} item(s)...", dragged.len())
-                    };
-                    let painter = ctx.layer_painter(egui::LayerId::new(
-                        egui::Order::Foreground,
-                        egui::Id::new("internal_drag_pill"),
-                    ));
-                    let rect = egui::Rect::from_min_size(
-                        pos + Vec2::new(14.0, 14.0),
-                        Vec2::new((label.len() as f32 * 7.5 + 24.0).max(140.0), 26.0),
-                    );
-                    painter.rect_filled(rect, 0.0, theme::bg_selected());
-                    painter.rect_stroke(
-                        rect,
-                        0.0,
-                        egui::Stroke::new(1.0_f32, theme::border_active()),
-                    );
-                    painter.text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        label,
-                        egui::FontId::proportional(12.5),
-                        theme::text_strong(),
-                    );
-                }
-            } else {
-                if let Some(dest) = self.drop_target_folder.take() {
-                    let cross_drive = dragged.first().is_some_and(|s| {
-                        !extract_drive_label(Path::new(s))
-                            .eq_ignore_ascii_case(&extract_drive_label(Path::new(&dest)))
-                    });
-                    let is_cut = !(ctrl_held || cross_drive);
-                    self.start_transfer(dragged, dest, is_cut);
-                }
-                self.dragging_paths = None;
-                self.drop_target_folder = None;
-            }
-        }
+        self.end_drag_frame(ctx, modal_open);
 
         // Paint lightweight seasonal flourish on top (non-interactive, 0% CPU when Off)
         self.flourish.paint(ctx, self.config.flourish_mode);
@@ -1618,6 +1514,8 @@ impl HanapApp {
                     .inner_margin(egui::Margin::symmetric(10.0, 6.0)),
             )
             .show(ctx, |ui| {
+                self.spot_open_folder(ui.max_rect());
+
             let loading_for: Option<Duration>;
             let (show_this_pc, is_offline, is_live, results_empty, is_all_indexed, is_searching) = {
                 let tab = &self.search_tabs[self.active_search_tab];
