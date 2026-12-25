@@ -1,158 +1,8 @@
-//! [Claude] 1.0.7: Transfer dialogs, inline rename, marquee and scrolling, item clicks, delete confirmation. Moved out of app.rs unchanged.
+//! [Claude] 1.0.7: Inline rename, marquee and scrolling, item clicks. Moved out of app.rs unchanged.
 
 use super::*;
 
 impl HanapApp {
-    pub(super) fn ui_transfer_conflict_modal(&mut self, ctx: &Context) {
-        let Some(mut state) = self.transfer_conflict.take() else {
-            return;
-        };
-        let Some(conflict_path) = state.conflicts.get(state.current_idx).cloned() else {
-            self.transfer_cancel.store(false, AtomicOrdering::Relaxed);
-            run_file_transfer_in_background(
-                state.sources,
-                std::path::PathBuf::from(&state.dest_dir),
-                state.is_cut,
-                state.resolutions,
-                self.transfer_cancel.clone(),
-                self.config.db_path(),
-                self.bg_tx.clone(),
-            );
-            return;
-        };
-
-        let mut open = true;
-        let mut chosen: Option<ConflictResolution> = None;
-        let mut cancel_all = false;
-        let total = state.conflicts.len();
-        let idx_num = state.current_idx + 1;
-        let fname = Path::new(&conflict_path)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(&conflict_path);
-
-        egui::Window::new("Replace or Skip Files")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(430.0)
-            .show(ctx, |ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "Conflict {} of {} in '{}'",
-                        idx_num, total, state.dest_dir
-                    ))
-                    .small()
-                    .color(theme::text_secondary()),
-                );
-                ui.add_space(6.0);
-                ui.label(RichText::new(format!(
-                    "The destination already has a file or folder named \"{}\".",
-                    fname
-                )).strong());
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if ui.button("✔ Replace the file in the destination").clicked() {
-                        chosen = Some(ConflictResolution::Replace);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if ui.button("⏭ Skip this file").clicked() {
-                        chosen = Some(ConflictResolution::Skip);
-                    }
-                    if ui.button("📄 Keep both (auto-rename)").clicked() {
-                        chosen = Some(ConflictResolution::KeepBoth);
-                    }
-                });
-                ui.add_space(6.0);
-                if total > idx_num {
-                    ui.checkbox(&mut state.apply_all, "Do this for all remaining conflicts");
-                }
-                ui.add_space(6.0);
-                if ui.button("Cancel Transfer").clicked() {
-                    cancel_all = true;
-                }
-            });
-
-        if cancel_all || !open {
-            self.status_line = "File transfer cancelled.".to_string();
-            return;
-        }
-        if let Some(res) = chosen {
-            if state.apply_all {
-                for rem in state.conflicts.iter().skip(state.current_idx) {
-                    state.resolutions.insert(rem.clone(), res);
-                }
-                state.current_idx = state.conflicts.len();
-            } else {
-                state.resolutions.insert(conflict_path, res);
-                state.current_idx += 1;
-            }
-            if state.current_idx >= state.conflicts.len() {
-                self.transfer_cancel.store(false, AtomicOrdering::Relaxed);
-                run_file_transfer_in_background(
-                    state.sources,
-                    std::path::PathBuf::from(&state.dest_dir),
-                    state.is_cut,
-                    state.resolutions,
-                    self.transfer_cancel.clone(),
-                    self.config.db_path(),
-                    self.bg_tx.clone(),
-                );
-                return;
-            }
-        }
-        self.transfer_conflict = Some(state);
-    }
-
-    pub(super) fn ui_transfer_progress_window(&mut self, ctx: &Context) {
-        let Some(ref prog) = self.active_transfer else {
-            return;
-        };
-        let title = format!("{} items…", prog.op_label);
-        let frac = if prog.bytes_total > 0 {
-            (prog.bytes_done as f32 / prog.bytes_total as f32).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let mb_s = prog.bytes_per_sec / 1_048_576.0;
-        let mut cancel_clicked = false;
-        egui::Window::new(title)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(390.0)
-            .show(ctx, |ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "{} ({} / {})  •  {:.1} MB/s",
-                        prog.current_name,
-                        prog.items_done,
-                        prog.items_total.max(1),
-                        mb_s
-                    ))
-                    .small(),
-                );
-                ui.add_space(6.0);
-                ui.add(
-                    egui::ProgressBar::new(frac)
-                        .text(format!(
-                            "{} / {}",
-                            format_bytes(prog.bytes_done as i64),
-                            format_bytes(prog.bytes_total as i64)
-                        ))
-                        .animate(true),
-                );
-                ui.add_space(6.0);
-                if ui.button("Cancel").clicked() {
-                    cancel_clicked = true;
-                }
-            });
-        if cancel_clicked {
-            self.transfer_cancel.store(true, AtomicOrdering::Relaxed);
-            self.status_line = "Cancelling file transfer…".to_string();
-        }
-    }
-
     pub(super) fn render_inline_rename_at(&mut self, ui: &mut egui::Ui, rect: egui::Rect, item_path: &str) -> bool {
         let Some((ref target_path, _)) = self.inline_rename else {
             return false;
@@ -196,7 +46,7 @@ impl HanapApp {
         if (enter_pressed && !menu_keeps)
             || (!just_focused && !output.response.has_focus() && !menu_keeps)
         {
-            self.commit_inline_rename(&old_path, &buf, true);
+            self.commit_inline_rename(&old_path, &buf, JobKind::New);
             return true;
         }
         self.inline_rename = Some((old_path, buf));
@@ -514,57 +364,5 @@ impl HanapApp {
             k
         };
         key(&sent) == key(dropped)
-    }
-
-    pub(super) fn ui_confirm_permanent_delete_modal(&mut self, ctx: &Context) {
-        let Some(paths) = self.confirm_perm_delete.take() else {
-            return;
-        };
-        let mut open = true;
-        let mut confirm = false;
-        let mut cancel = false;
-
-        egui::Window::new("Delete Permanently")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(380.0)
-            .show(ctx, |ui| {
-                ui.colored_label(
-                    theme::danger(),
-                    format!(
-                        "Are you sure you want to permanently delete {} item(s)? This bypasses the Recycle Bin.",
-                        paths.len()
-                    ),
-                );
-                ui.add_space(6.0);
-                for p in paths.iter().take(6) {
-                    ui.label(RichText::new(p).small());
-                }
-                if paths.len() > 6 {
-                    ui.label(RichText::new(format!("...and {} more", paths.len() - 6)).small());
-                }
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .button(RichText::new("Yes, Delete Permanently").color(theme::danger()))
-                        .clicked()
-                    {
-                        confirm = true;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        cancel = true;
-                    }
-                });
-            });
-
-        if cancel || !open {
-            return;
-        }
-        if confirm {
-            self.execute_permanent_delete(&paths);
-        } else {
-            self.confirm_perm_delete = Some(paths);
-        }
     }
 }

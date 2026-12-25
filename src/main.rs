@@ -11,6 +11,8 @@ mod drive_release;
 mod duplicates;
 #[cfg(windows)]
 mod eject;
+#[cfg(windows)]
+mod file_engine;
 mod flourish;
 mod folder_cover;
 mod folder_view;
@@ -103,9 +105,11 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    eframe::run_native(
+    let result = eframe::run_native(
         "Hanap",
         options,
         Box::new(move |cc| Ok(Box::new(HanapApp::new(cc, initial_folder, select_file, restore)))),
-    )
+    );
+    file_engine::wait_until_done();
+    result
 }

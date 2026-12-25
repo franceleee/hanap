@@ -29,6 +29,7 @@ Notes for Claude agents working on Hanap. Shared rules for every AI are in Workf
 - eject.rs: Hanap's own Eject for USB, FireWire and memory cards (removes the device, else locks and ejects the media, retries, names who holds it). Discs and disk images use Windows' Eject. Test on a throwaway drive: throwaway_drive_ejects_when_let_go (ignored).
 - theme.rs: every palette keeps its areas apart (test windows_palette_follows_mode_and_accent); a new menu closure starts with theme::menu_look(ui).
 - assets/make_app_icon.ps1 draws app_icon.png and hanap.ico.
+- file_engine.rs: all copy, move, delete, undo and redo, through Windows' IFileOperation (one thread per job, Windows' own dialogs). app/file_ops.rs start_file_job starts one, on_file_job_done gets BgEvent::FileJobDone with old -> new pairs, which is what UndoOp holds. Never copy, move or delete the user's files with std::fs. In tests it is silent; windows_asks_over_hanap (ignored) shows the real dialogs, run it on a hidden desktop.
 - drag_out.rs: dragging files out of the window into other programs (Windows DoDragDrop). The UI thread waits inside it until the drop; afterwards it posts WM_LBUTTONUP so egui sees the button come up.
 - util.rs: registry integration (default file manager, Win+E key, right-click menu). reveal_in_folder passes `/select,"path"` via raw_arg: plain .arg() quoting breaks paths with spaces (Explorer falls back to Documents).
 - hanap.exe --select <file> opens a window at the file's folder with it selected (Duplicates' Show in Hanap).

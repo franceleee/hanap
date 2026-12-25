@@ -177,25 +177,8 @@ impl HanapApp {
                 BgEvent::StatusMessage(msg) => {
                     self.status_line = msg;
                 }
-                BgEvent::FileTransferTick(prog) => {
-                    self.active_transfer = Some(prog);
-                }
-                BgEvent::FileTransferFinished {
-                    message,
-                    dest_dir,
-                    moved_pairs,
-                } => {
-                    self.active_transfer = None;
-                    self.status_line = message;
-                    self.folder_sizes.invalidate();
-                    self.invalidate_covers();
-                    if !moved_pairs.is_empty() {
-                        self.undo_stack.push(UndoOp::Move { pairs: moved_pairs });
-                        self.redo_stack.clear();
-                    }
-                    self.finish_cut();
-                    self.invalidate_tree_cache_for(&dest_dir);
-                    self.request_drives();
+                BgEvent::FileJobDone { id, report } => {
+                    self.on_file_job_done(id, report);
                     need_refresh = true;
                     need_stats = true;
                 }
@@ -283,7 +266,6 @@ impl HanapApp {
         if !self.pending_thumbs.is_empty()
             || self.open_with.waiting()
             || self.covers_busy()
-            || self.active_transfer.is_some()
             || self.search_tabs.iter().any(|t| t.is_live_searching)
         {
             ctx.request_repaint_after(Duration::from_millis(60));

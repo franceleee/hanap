@@ -47,8 +47,8 @@ highlighted text; Preview text right-click menu.
 
 ## Problems found by reading the code (not fixed)
 1. Dragging files OUT of Hanap into other programs: there is no code for it. (Fixed in 1.0.9, drag_out.rs.)
-2. Replace in the name-conflict dialog deletes the existing item permanently, not to the Recycle
-   Bin (win_fs.rs, run_file_transfer_in_background). Replacing a folder removes all of it.
+2. Fixed in 1.0.28: Replace used to wipe a folder. Windows' own file engine now does all copy,
+   move and delete work (file_engine.rs).
 3. Scan Now on a folder entry (not a whole drive) removes the saved entries for the rest of that
    drive letter (db.rs, prune_stale_for_drive).
 4. A drive scan skips unreadable folders silently and then drops their saved entries (scanner.rs).

@@ -235,10 +235,6 @@ pub fn reveal_in_folder(path: &str) -> Result<(), String> {
     }
 }
 
-pub fn move_to_recycle_bin(path: &str) -> Result<(), String> {
-    trash::delete(path).map_err(|e| format!("Could not move to Recycle Bin: {}", e))
-}
-
 /// Like run_reg, but a failed reg.exe call is an error (no silent "done").
 fn reg_must(args: &[&str]) -> Result<(), String> {
     if run_reg(args)? {

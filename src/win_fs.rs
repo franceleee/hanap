@@ -1,23 +1,17 @@
 use std::cmp::Ordering;
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
-use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use crossbeam_channel::Sender;
 use notify::{EventKind, RecursiveMode, Watcher};
-use walkdir::WalkDir;
 
-use crate::db::Database;
 use crate::drive_release::HeldWatcher;
-use crate::models::{BgEvent, ConflictResolution, FileRecord, FileTransferProgress};
-use crate::scanner::build_index_tuple;
+use crate::models::{BgEvent, FileRecord};
 use crate::util::{classify_extension, extract_drive_label};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -771,8 +765,9 @@ pub fn create_new_folder(parent: &Path) -> Result<PathBuf, String> {
     Ok(candidate)
 }
 
-pub fn rename_entry(old_path: &Path, new_name: &str) -> Result<PathBuf, String> {
-    let trimmed = new_name.trim();
+/// Names Windows does not allow.
+pub fn check_new_name(name: &str) -> Result<(), String> {
+    let trimmed = name.trim();
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
         return Err("Invalid name.".to_string());
     }
@@ -782,6 +777,12 @@ pub fn rename_entry(old_path: &Path, new_name: &str) -> Result<PathBuf, String> 
     {
         return Err(r#"File names cannot contain \ / : * ? " < > |"#.to_string());
     }
+    Ok(())
+}
+
+pub fn rename_entry(old_path: &Path, new_name: &str) -> Result<PathBuf, String> {
+    check_new_name(new_name)?;
+    let trimmed = new_name.trim();
     let parent = old_path
         .parent()
         .ok_or_else(|| "Cannot rename a root drive.".to_string())?;
@@ -794,399 +795,6 @@ pub fn rename_entry(old_path: &Path, new_name: &str) -> Result<PathBuf, String> 
     }
     fs::rename(old_path, &new_path).map_err(|e| format!("Rename failed: {}", e))?;
     Ok(new_path)
-}
-
-pub fn permanent_delete(path: &Path) -> Result<(), String> {
-    if path.is_dir() {
-        fs::remove_dir_all(path).map_err(|e| format!("Delete failed: {}", e))
-    } else {
-        fs::remove_file(path).map_err(|e| format!("Delete failed: {}", e))
-    }
-}
-
-fn unique_dest_path(dest_dir: &Path, file_name: &str) -> PathBuf {
-    let candidate = dest_dir.join(file_name);
-    if !candidate.exists() {
-        return candidate;
-    }
-    let p = Path::new(file_name);
-    let stem = p
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(file_name);
-    let ext = p.extension().and_then(|s| s.to_str());
-
-    let mut copy_path = match ext {
-        Some(e) if !e.is_empty() => dest_dir.join(format!("{} - Copy.{}", stem, e)),
-        _ => dest_dir.join(format!("{} - Copy", stem)),
-    };
-    let mut idx = 2usize;
-    while copy_path.exists() {
-        copy_path = match ext {
-            Some(e) if !e.is_empty() => dest_dir.join(format!("{} - Copy ({}).{}", stem, idx, e)),
-            _ => dest_dir.join(format!("{} - Copy ({})", stem, idx)),
-        };
-        idx += 1;
-    }
-    copy_path
-}
-
-fn is_same_or_descendant(src_dir: &Path, dest_dir: &Path) -> bool {
-    let s = normalize_windows_path(&src_dir.to_string_lossy()).to_ascii_lowercase();
-    let d = normalize_windows_path(&dest_dir.to_string_lossy()).to_ascii_lowercase();
-    if d == s {
-        return true;
-    }
-    let prefix = if s.ends_with('\\') || s.ends_with('/') {
-        s
-    } else {
-        format!("{}{}", s, std::path::MAIN_SEPARATOR)
-    };
-    d.starts_with(&prefix)
-}
-
-pub fn detect_transfer_conflicts(
-    sources: &[String],
-    dest_dir: &Path,
-    is_cut: bool,
-) -> Vec<String> {
-    let mut conflicts = Vec::new();
-    let dest_norm = normalize_windows_path(&dest_dir.to_string_lossy());
-    for src_str in sources {
-        let src = Path::new(src_str);
-        if !src.exists() {
-            continue;
-        }
-        let Some(name_os) = src.file_name() else {
-            continue;
-        };
-        if src.is_dir() && is_same_or_descendant(src, dest_dir) {
-            continue;
-        }
-        if is_cut {
-            if let Some(src_parent) = src.parent() {
-                if normalize_windows_path(&src_parent.to_string_lossy())
-                    .eq_ignore_ascii_case(&dest_norm)
-                {
-                    continue;
-                }
-            }
-        }
-        let target = dest_dir.join(name_os);
-        // Pasting onto itself is not a conflict: it becomes "name - Copy", as in Explorer.
-        if target.exists() && !is_same_or_descendant(&target, src) {
-            conflicts.push(src_str.clone());
-        }
-    }
-    conflicts
-}
-
-fn calc_total_transfer_bytes(sources: &[String]) -> u64 {
-    let mut total = 0u64;
-    for s in sources {
-        let p = Path::new(s);
-        if !p.exists() {
-            continue;
-        }
-        if p.is_file() {
-            if let Ok(m) = fs::metadata(p) {
-                total = total.saturating_add(m.len());
-            }
-        } else if p.is_dir() {
-            for entry in WalkDir::new(p).into_iter().flatten() {
-                if entry.file_type().is_file() {
-                    if let Ok(m) = entry.metadata() {
-                        total = total.saturating_add(m.len());
-                    }
-                }
-            }
-        }
-    }
-    total
-}
-
-struct TransferCtx<'a> {
-    op_label: &'a str,
-    items_done: usize,
-    items_total: usize,
-    bytes_done: u64,
-    bytes_total: u64,
-    started: Instant,
-    last_emit: Instant,
-    cancel: &'a AtomicBool,
-    tx: &'a Sender<BgEvent>,
-}
-
-impl<'a> TransferCtx<'a> {
-    fn maybe_emit(&mut self, current_name: &str, force: bool) {
-        if force || self.last_emit.elapsed() >= Duration::from_millis(90) {
-            let elapsed = self.started.elapsed().as_secs_f64().max(0.001);
-            let bps = self.bytes_done as f64 / elapsed;
-            let _ = self.tx.send(BgEvent::FileTransferTick(FileTransferProgress {
-                op_label: self.op_label.to_string(),
-                current_name: current_name.to_string(),
-                items_done: self.items_done,
-                items_total: self.items_total,
-                bytes_done: self.bytes_done,
-                bytes_total: self.bytes_total,
-                bytes_per_sec: bps,
-            }));
-            self.last_emit = Instant::now();
-        }
-    }
-}
-
-fn stream_copy_file(src: &Path, dst: &Path, tctx: &mut TransferCtx<'_>) -> Result<(), String> {
-    let mut reader =
-        fs::File::open(src).map_err(|e| format!("Open failed ({}): {}", src.display(), e))?;
-    let mut writer =
-        fs::File::create(dst).map_err(|e| format!("Create failed ({}): {}", dst.display(), e))?;
-    let name = src
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let mut buf = vec![0u8; 256 * 1024];
-
-    loop {
-        if tctx.cancel.load(AtomicOrdering::Relaxed) {
-            let _ = fs::remove_file(dst);
-            return Err("Transfer cancelled by user.".to_string());
-        }
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| format!("Read failed ({}): {}", name, e))?;
-        if n == 0 {
-            break;
-        }
-        writer
-            .write_all(&buf[..n])
-            .map_err(|e| format!("Write failed ({}): {}", name, e))?;
-        tctx.bytes_done = tctx.bytes_done.saturating_add(n as u64);
-        tctx.maybe_emit(&name, false);
-    }
-    Ok(())
-}
-
-fn stream_copy_dir_recursive(
-    src: &Path,
-    dst: &Path,
-    tctx: &mut TransferCtx<'_>,
-) -> Result<(), String> {
-    fs::create_dir_all(dst)
-        .map_err(|e| format!("Create dir failed ({}): {}", dst.display(), e))?;
-    let entries = fs::read_dir(src)
-        .map_err(|e| format!("Read dir failed ({}): {}", src.display(), e))?;
-    for entry_res in entries {
-        if tctx.cancel.load(AtomicOrdering::Relaxed) {
-            return Err("Transfer cancelled by user.".to_string());
-        }
-        let entry = entry_res.map_err(|e| e.to_string())?;
-        let s_path = entry.path();
-        let d_path = dst.join(entry.file_name());
-        if s_path.is_dir() {
-            stream_copy_dir_recursive(&s_path, &d_path, tctx)?;
-        } else {
-            stream_copy_file(&s_path, &d_path, tctx)?;
-        }
-    }
-    Ok(())
-}
-
-pub fn run_file_transfer_in_background(
-    sources: Vec<String>,
-    dest_dir: PathBuf,
-    is_cut: bool,
-    resolutions: HashMap<String, ConflictResolution>,
-    cancel: Arc<AtomicBool>,
-    db_path: PathBuf,
-    tx: Sender<BgEvent>,
-) {
-    thread::spawn(move || {
-        crate::util::lower_this_thread(crate::util::WorkPriority::Low);
-        let dest_norm = normalize_windows_path(&dest_dir.to_string_lossy());
-        if !dest_dir.exists() || !dest_dir.is_dir() {
-            let _ = tx.send(BgEvent::FileTransferFinished {
-                message: format!("Destination folder not found: {}", dest_dir.display()),
-                dest_dir: dest_norm,
-                moved_pairs: Vec::new(),
-            });
-            return;
-        }
-
-        let mut db_mut = Database::open(&db_path).ok();
-        let op_label = if is_cut { "Moving" } else { "Copying" };
-        let total_items = sources.len();
-        let bytes_total = calc_total_transfer_bytes(&sources);
-        let mut tctx = TransferCtx {
-            op_label,
-            items_done: 0,
-            items_total: total_items,
-            bytes_done: 0,
-            bytes_total,
-            started: Instant::now(),
-            last_emit: Instant::now() - Duration::from_secs(1),
-            cancel: &cancel,
-            tx: &tx,
-        };
-
-        let mut ok_count = 0usize;
-        let mut moved_pairs: Vec<(String, String)> = Vec::new();
-        let mut last_err: Option<String> = None;
-        let now = chrono::Utc::now().timestamp();
-
-        for (idx, src_str) in sources.iter().enumerate() {
-            if cancel.load(AtomicOrdering::Relaxed) {
-                last_err = Some("Transfer cancelled by user.".to_string());
-                break;
-            }
-            let src = PathBuf::from(src_str);
-            if !src.exists() {
-                last_err = Some(format!("Source missing: {}", src_str));
-                continue;
-            }
-            let Some(name_os) = src.file_name() else {
-                continue;
-            };
-            let name = name_os.to_string_lossy().to_string();
-
-            if src.is_dir() && is_same_or_descendant(&src, &dest_dir) {
-                last_err = Some(format!(
-                    "Cannot {} '{}' into itself.",
-                    op_label.to_lowercase(),
-                    name
-                ));
-                continue;
-            }
-
-            if is_cut {
-                if let Some(src_parent) = src.parent() {
-                    if normalize_windows_path(&src_parent.to_string_lossy())
-                        .eq_ignore_ascii_case(&dest_norm)
-                    {
-                        continue;
-                    }
-                }
-            }
-
-            tctx.items_done = idx;
-            tctx.maybe_emit(&name, true);
-
-            let direct_target = dest_dir.join(&name);
-            let target = if direct_target.exists() {
-                // Replacing would first delete the target. Never when the source is it or inside it.
-                let resolution = if is_same_or_descendant(&direct_target, &src) {
-                    ConflictResolution::KeepBoth
-                } else {
-                    resolutions
-                        .get(src_str)
-                        .copied()
-                        .unwrap_or(ConflictResolution::KeepBoth)
-                };
-                match resolution {
-                    ConflictResolution::Skip => {
-                        tctx.items_done = idx + 1;
-                        continue;
-                    }
-                    ConflictResolution::Replace => {
-                        if let Err(e) = permanent_delete(&direct_target) {
-                            last_err = Some(e);
-                            continue;
-                        }
-                        if let Some(ref d) = db_mut {
-                            let _ = d.delete_by_path(&normalize_windows_path(
-                                &direct_target.to_string_lossy(),
-                            ));
-                        }
-                        direct_target
-                    }
-                    ConflictResolution::KeepBoth => unique_dest_path(&dest_dir, &name),
-                }
-            } else {
-                direct_target
-            };
-
-            let op_res: Result<(), String> = if is_cut {
-                match fs::rename(&src, &target) {
-                    Ok(()) => {
-                        if src.is_file() {
-                            if let Ok(m) = fs::metadata(&target) {
-                                tctx.bytes_done = tctx.bytes_done.saturating_add(m.len());
-                            }
-                        }
-                        Ok(())
-                    }
-                    Err(_) => {
-                        if src.is_dir() {
-                            stream_copy_dir_recursive(&src, &target, &mut tctx)
-                                .and_then(|_| fs::remove_dir_all(&src).map_err(|e| e.to_string()))
-                        } else {
-                            stream_copy_file(&src, &target, &mut tctx)
-                                .and_then(|_| fs::remove_file(&src).map_err(|e| e.to_string()))
-                        }
-                    }
-                }
-            } else if src.is_dir() {
-                stream_copy_dir_recursive(&src, &target, &mut tctx)
-            } else {
-                stream_copy_file(&src, &target, &mut tctx)
-            };
-
-            match op_res {
-                Ok(()) => {
-                    ok_count += 1;
-                    let target_norm = normalize_windows_path(&target.to_string_lossy());
-                    if is_cut {
-                        moved_pairs.push((
-                            normalize_windows_path(src_str),
-                            target_norm.clone(),
-                        ));
-                    }
-                    if let Some(ref mut d) = db_mut {
-                        if is_cut {
-                            let _ = d.delete_by_path(src_str);
-                        }
-                        if let Some(row) = build_index_tuple(&target, now) {
-                            let _ = d.upsert_file_batch(&[row]);
-                        }
-                    }
-                }
-                Err(e) => {
-                    last_err = Some(e);
-                    if cancel.load(AtomicOrdering::Relaxed) {
-                        break;
-                    }
-                }
-            }
-            tctx.items_done = idx + 1;
-            tctx.maybe_emit(&name, true);
-        }
-
-        let msg = if let Some(err) = last_err {
-            if ok_count > 0 {
-                format!(
-                    "{} {} item(s) completed with notice: {}",
-                    if is_cut { "Moved" } else { "Copied" },
-                    ok_count,
-                    err
-                )
-            } else {
-                err
-            }
-        } else {
-            format!(
-                "{} {} item(s) to {}",
-                if is_cut { "Moved" } else { "Copied" },
-                ok_count,
-                dest_dir.display()
-            )
-        };
-
-        let _ = tx.send(BgEvent::FileTransferFinished {
-            message: msg,
-            dest_dir: dest_norm,
-            moved_pairs,
-        });
-    });
 }
 
 pub fn open_with_dialog(path: &str) -> Result<(), String> {
@@ -1773,60 +1381,6 @@ mod tests {
         assert_eq!(seen, 2, "changes were not noticed more than once");
     }
 
-    fn transfer_and_wait(sources: Vec<String>, dest: &Path, base: &Path) {
-        let mut res = HashMap::new();
-        for s in &sources {
-            res.insert(s.clone(), ConflictResolution::Replace);
-        }
-        let (tx, rx) = crossbeam_channel::unbounded();
-        let cancel = Arc::new(AtomicBool::new(false));
-        run_file_transfer_in_background(
-            sources,
-            dest.to_path_buf(),
-            false,
-            res,
-            cancel,
-            base.join("test.db"),
-            tx,
-        );
-        loop {
-            if let BgEvent::FileTransferFinished { .. } =
-                rx.recv_timeout(Duration::from_secs(10)).unwrap()
-            {
-                break;
-            }
-        }
-    }
-
-    #[test]
-    fn pasting_onto_itself_never_destroys_the_source() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join("test-tmp")
-            .join(format!("selfpaste-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(base.join("a").join("a")).unwrap();
-        let file = base.join("one.txt");
-        fs::write(&file, "keep me").unwrap();
-        fs::write(base.join("a").join("a").join("deep.txt"), "deep").unwrap();
-
-        // Copy and paste back into the same folder, even with Replace chosen.
-        let same = vec![file.to_string_lossy().to_string()];
-        assert!(detect_transfer_conflicts(&same, &base, false).is_empty());
-        transfer_and_wait(same, &base, &base);
-        assert_eq!(fs::read_to_string(&file).unwrap(), "keep me");
-        assert_eq!(fs::read_to_string(base.join("one - Copy.txt")).unwrap(), "keep me");
-
-        // Copy a\a up one level: the folder it would replace contains the source.
-        let inner = vec![base.join("a").join("a").to_string_lossy().to_string()];
-        assert!(detect_transfer_conflicts(&inner, &base, false).is_empty());
-        transfer_and_wait(inner, &base, &base);
-        assert_eq!(fs::read_to_string(base.join("a").join("a").join("deep.txt")).unwrap(), "deep");
-        assert!(base.join("a - Copy").join("deep.txt").exists());
-
-        let _ = fs::remove_dir_all(&base);
-    }
-
     /// Overwrites the real clipboard, so it only runs when asked:
     /// cargo test clipboard_round_trip -- --ignored
     #[test]
@@ -1907,7 +1461,7 @@ mod tests {
     }
 
     #[test]
-    fn conflicts_autocomplete_text_preview_and_transfer_work() {
+    fn autocomplete_and_text_preview_work() {
         let base = std::env::temp_dir().join(format!(
             "hanap_win_fs_ext_test_{}",
             std::process::id()
@@ -1938,47 +1492,6 @@ mod tests {
         let (preview, truncated) = read_text_preview(&src_a, 1024).unwrap();
         assert_eq!(preview, "new content");
         assert!(!truncated);
-
-        // Conflict detection + streaming transfer
-        let sources = vec![
-            src_a.to_string_lossy().to_string(),
-            src_b.to_string_lossy().to_string(),
-        ];
-        let conflicts = detect_transfer_conflicts(&sources, &dst_dir, false);
-        assert_eq!(conflicts.len(), 1);
-
-        let mut res = HashMap::new();
-        res.insert(sources[0].clone(), ConflictResolution::Replace);
-        let (tx, rx) = crossbeam_channel::unbounded();
-        let cancel = Arc::new(AtomicBool::new(false));
-        run_file_transfer_in_background(
-            sources,
-            dst_dir.clone(),
-            false,
-            res,
-            cancel,
-            base.join("test.db"),
-            tx,
-        );
-
-        let mut finished = false;
-        for _ in 0..50 {
-            if let Ok(BgEvent::FileTransferFinished { .. }) =
-                rx.recv_timeout(Duration::from_secs(2))
-            {
-                finished = true;
-                break;
-            }
-        }
-        assert!(finished);
-        assert_eq!(
-            fs::read_to_string(dst_dir.join("hello.txt")).unwrap(),
-            "new content"
-        );
-        assert_eq!(
-            fs::read_to_string(dst_dir.join("second.txt")).unwrap(),
-            "second content"
-        );
 
         let _ = fs::remove_dir_all(&base);
     }

@@ -1,4 +1,4 @@
-# Hanap 1.0.27 Guide
+# Hanap 1.0.28 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -231,7 +231,7 @@ Buttons that cannot act right now are dimmed and stay in place (for example Past
 
 Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes into the open folder. Dragging files onto a folder moves them; dragging them out of the window hands them to other programs.
 
-Paste works with files copied in Windows Explorer too, and files copied in Hanap can be pasted in Explorer. If a file with the same name exists you choose Replace, Skip or Keep both. A transfer can be cancelled; files already copied stay, the rest are left untouched.
+Paste works with files copied in Windows Explorer too, and files copied in Hanap can be pasted in Explorer. Windows does the work, just as in Explorer: its own progress window with Pause and Cancel, its own question when a name is taken (Replace, Skip or Compare), and its administrator question for protected folders. Folders with the same name are merged. Files keep their dates. You can keep using Hanap meanwhile and start more copies; closing Hanap does not break off a copy. What you pasted is selected afterwards.
 
 Drag files out of Hanap's window to drop them into a browser, a chat app, an editor, Explorer or the desktop. Once the pointer leaves the window, Windows carries the drag just as it does from Explorer, and the program you drop on decides whether it copies or moves the files. Esc cancels. Dropping them back onto Hanap does nothing; to move files into a folder, keep the pointer inside Hanap while you drag.
 
@@ -247,9 +247,11 @@ When renaming a file only the name part is selected, so the extension stays unle
 
 ### Delete and undo
 
-Del moves to the Recycle Bin. Shift+Del deletes permanently after a confirmation. Ctrl+Z undoes, Ctrl+Y redoes.
+Del moves to the Recycle Bin. Shift+Del deletes permanently after Windows asks. Ctrl+Z undoes, Ctrl+Y redoes.
 
-Undo covers rename, move, copy and recycle. Permanent deletes cannot be undone.
+Undo and redo cover copy, move, delete, rename and new folder, also between drives, and step back through everything since this window opened. Undoing a delete puts the files back where they were. Undoing a copy moves the copies to the Recycle Bin; a file that a copy replaced does not come back. Permanent deletes cannot be undone.
+
+If a file is too large for the Recycle Bin, or its drive has none, Windows asks before deleting it for good.
 
 *Also searched as: remove, recycle bin, undo, redo, trash*
 

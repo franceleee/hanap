@@ -452,24 +452,6 @@ pub struct SqlQueryResult {
     pub elapsed_ms: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConflictResolution {
-    Replace,
-    Skip,
-    KeepBoth,
-}
-
-#[derive(Debug, Clone)]
-pub struct FileTransferProgress {
-    pub op_label: String,
-    pub current_name: String,
-    pub items_done: usize,
-    pub items_total: usize,
-    pub bytes_done: u64,
-    pub bytes_total: u64,
-    pub bytes_per_sec: f64,
-}
-
 #[derive(Debug, Clone)]
 pub enum BgEvent {
     ScanProgress {
@@ -510,11 +492,10 @@ pub enum BgEvent {
     DuplicateFailed(String),
     WatcherChanged,
     StatusMessage(String),
-    FileTransferTick(FileTransferProgress),
-    FileTransferFinished {
-        message: String,
-        dest_dir: String,
-        moved_pairs: Vec<(String, String)>,
+    /// Windows finished a copy, move, delete, rename or new folder (file_engine.rs).
+    FileJobDone {
+        id: u64,
+        report: crate::file_engine::FileReport,
     },
     ActiveDirChanged,
     /// A drive came, went, or got another name, or a personal folder (Downloads...) was moved.

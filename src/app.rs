@@ -17,10 +17,11 @@ use crate::db::{
 };
 use crate::drive_release::HeldWatcher;
 use crate::duplicates::{is_excluded, load_duplicate_groups, run_duplicate_scan_in_background};
+use crate::file_engine::{self, FileJob, FileReport, Pair};
 use crate::flourish::SeasonalFlourish;
 use crate::models::{
-    default_column_specs, BgEvent, ColumnId, ColumnSpec, ConflictResolution, DriveConfig,
-    DriveStats, DuplicateGroup, FileCategory, FileRecord, FileTransferProgress, FlourishMode,
+    default_column_specs, BgEvent, ColumnId, ColumnSpec, DriveConfig,
+    DriveStats, DuplicateGroup, FileCategory, FileRecord, FlourishMode,
     GroupBy, SearchQuery, SortOrder, SqlQueryResult, TabLocation, ViewMode,
 };
 use crate::scanner::{scan_drive_in_background, start_live_watcher};
@@ -31,7 +32,7 @@ use crate::window_place::WindowPlace;
 use crate::util::{
     classify_extension, extract_drive_label, format_bytes, format_duration, format_resolution,
     format_timestamp, group_label_for, install_default_file_manager, install_windows_context_menu,
-    is_default_file_manager_installed, is_windows_context_menu_installed, move_to_recycle_bin,
+    is_default_file_manager_installed, is_windows_context_menu_installed,
     open_file, open_in_explorer, open_recycle_bin, remove_windows_context_menu, restore_windows_explorer_default,
     reveal_in_folder,
 };
@@ -40,12 +41,11 @@ use crate::video::{
 };
 use crate::win_fs::{
     autocomplete_folder_paths, create_new_folder,
-    detect_transfer_conflicts,
     friendly_type_label, get_clipboard_files, get_known_folders,
     is_hidden_or_system, is_text_previewable, list_subdirectories, list_system_drives, natural_cmp,
     normalize_windows_path, open_properties_dialog, open_with_dialog,
-    parent_of_path, path_breadcrumbs, permanent_delete, read_directory_entries, read_text_preview,
-    rename_entry, run_file_transfer_in_background, set_clipboard_files, watch_single_folder,
+    parent_of_path, path_breadcrumbs, read_directory_entries, read_text_preview,
+    check_new_name, rename_entry, set_clipboard_files, watch_single_folder,
     clear_clipboard, clipboard_has_files, clipboard_prefers_move, clipboard_sequence,
     DriveInfo, KnownFolder,
 };
@@ -86,6 +86,8 @@ mod drive_probe;
 mod appearance_probe;
 #[cfg(test)]
 mod rename_probe;
+#[cfg(test)]
+mod undo_probe;
 mod loader;
 mod perf;
 use live_search::*;
@@ -113,8 +115,21 @@ struct HistoryEntry {
 #[derive(Debug, Clone)]
 enum UndoOp {
     Rename { old_path: String, new_path: String },
-    Move { pairs: Vec<(String, String)> },
+    /// (where it was, where it went)
+    Move { pairs: Vec<Pair> },
+    /// (original, copy)
+    Copy { pairs: Vec<Pair> },
+    /// (where it was, its place in the Recycle Bin)
+    Recycle { pairs: Vec<Pair> },
     NewFolder { path: String },
+}
+
+/// Why a file job runs: new work, or an undo or redo of earlier work.
+#[derive(Debug, Clone)]
+enum JobKind {
+    New,
+    Undo(UndoOp),
+    Redo(UndoOp),
 }
 
 impl UndoOp {
@@ -122,19 +137,11 @@ impl UndoOp {
         match self {
             UndoOp::Rename { .. } => "Rename",
             UndoOp::Move { .. } => "Move",
+            UndoOp::Copy { .. } => "Copy",
+            UndoOp::Recycle { .. } => "Delete",
             UndoOp::NewFolder { .. } => "New Folder",
         }
     }
-}
-
-struct PendingTransferConflict {
-    sources: Vec<String>,
-    dest_dir: String,
-    is_cut: bool,
-    conflicts: Vec<String>,
-    current_idx: usize,
-    resolutions: HashMap<String, ConflictResolution>,
-    apply_all: bool,
 }
 
 struct ExplorerTabState {
@@ -439,10 +446,11 @@ pub struct HanapApp {
     dragging_col: Option<usize>,
     address_suggestions: Vec<String>,
     address_suggestions_for: String,
-    transfer_conflict: Option<PendingTransferConflict>,
-    active_transfer: Option<FileTransferProgress>,
-    transfer_cancel: Arc<AtomicBool>,
-    confirm_perm_delete: Option<Vec<String>>,
+    /// File work Windows is doing now (file_engine.rs), by number.
+    file_jobs: HashMap<u64, (FileJob, JobKind)>,
+    next_file_job: u64,
+    /// Hanap's window (HWND), so Windows opens its file windows over it. 0 in tests.
+    main_window: isize,
     /// Chosen in a drive's right-click menu this frame.
     drive_cmds: std::cell::RefCell<Vec<drive_menu::DriveCmd>>,
     drive_rename: Option<drive_menu::DriveRename>,
@@ -579,6 +587,7 @@ impl HanapApp {
             let dir = crate::window_memory::dir_next_to(&AppConfig::config_file_path());
             let (place, maximized) = WindowPlace::start(handle.hwnd.get(), &dir, others_open);
             app.window_place = Some(place);
+            app.main_window = handle.hwnd.get();
             if maximized {
                 cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
             }
@@ -774,10 +783,9 @@ impl HanapApp {
             dragging_col: None,
             address_suggestions: Vec::new(),
             address_suggestions_for: String::new(),
-            transfer_conflict: None,
-            active_transfer: None,
-            transfer_cancel: Arc::new(AtomicBool::new(false)),
-            confirm_perm_delete: None,
+            file_jobs: HashMap::new(),
+            next_file_job: 1,
+            main_window: 0,
             drive_cmds: Default::default(),
             drive_rename: None,
             ejecting: Vec::new(),
@@ -1076,9 +1084,7 @@ impl HanapApp {
             self.drop_target_folder = None;
         }
 
-        let modal_open = self.transfer_conflict.is_some()
-            || self.confirm_perm_delete.is_some()
-            || self.drive_rename.is_some()
+        let modal_open = self.drive_rename.is_some()
             || self.eject_busy.is_some()
             || self.show_choose_details
             || self.show_command_palette
@@ -1552,15 +1558,6 @@ impl HanapApp {
         if self.show_choose_details {
             self.ui_choose_details_dialog(ctx);
         }
-        if self.transfer_conflict.is_some() {
-            self.ui_transfer_conflict_modal(ctx);
-        }
-        if self.active_transfer.is_some() {
-            self.ui_transfer_progress_window(ctx);
-        }
-        if self.confirm_perm_delete.is_some() {
-            self.ui_confirm_permanent_delete_modal(ctx);
-        }
         if self.drive_rename.is_some() {
             self.ui_rename_drive_modal(ctx);
         }
@@ -1577,9 +1574,7 @@ impl HanapApp {
 
 impl HanapApp {
     fn ui_explorer_tab(&mut self, ctx: &Context) {
-        let modal_open = self.transfer_conflict.is_some()
-            || self.confirm_perm_delete.is_some()
-            || self.drive_rename.is_some()
+        let modal_open = self.drive_rename.is_some()
             || self.eject_busy.is_some()
             || self.show_choose_details
             || self.show_command_palette
