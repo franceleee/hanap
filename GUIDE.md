@@ -1,4 +1,4 @@
-# Hanap 1.0.28 Guide
+# Hanap 1.0.29 Guide
 
 Open it inside Hanap with F1 or the Guide tab. This file is generated from src/guide_text.rs.
 
@@ -109,7 +109,7 @@ A window opens at the size and place the last one had, a little further down whe
 
 As in Windows 10: Quick Access and This PC on the left, the Preview on the right. Fold any section.
 
-Click a section title to fold it. The arrows on Quick Access and This PC swap their order. Drag a panel's edge to resize it. Alt+P shows or hides the Preview, and the two toolbar buttons show or hide each side. In a small window the Preview goes first, then the left side, so the files keep their room; they come back when the window is larger.
+The tabs, address bar and toolbar run over the full width of the window; the side panels start below them. Click a section title to fold it. The arrows on Quick Access and This PC swap their order. Drag a panel's edge to resize it. Alt+P shows or hides the Preview, and the two toolbar buttons show or hide each side. In a small window the Preview goes first, then the left side, so the files keep their room; they come back when the window is larger.
 
 Hanap remembers what you fold and unfold: the panel sections, the folders you unfolded in the This PC tree, the Folders and Devices and drives groups on the This PC page, file groups (for example Today or Videos when you group by date or type) and Excluded folders in Duplicates. They stay that way when you come back, also after closing Hanap.
 

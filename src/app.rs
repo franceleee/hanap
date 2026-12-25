@@ -1584,6 +1584,15 @@ impl HanapApp {
             self.handle_explorer_shortcuts(ctx);
         }
 
+        // Tabs, address and toolbar over the full width; the panels start below them.
+        egui::TopBottomPanel::top("explorer_top")
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::bg_base())
+                    .inner_margin(egui::Margin::symmetric(10.0, 6.0)),
+            )
+            .show(ctx, |ui| self.ui_explorer_top_chrome(ui));
+
         // As in Windows 10: folders on the left, preview on the right.
         // In a small window the files come first.
         let width = ctx.screen_rect().width();
@@ -1609,10 +1618,6 @@ impl HanapApp {
                     .inner_margin(egui::Margin::symmetric(10.0, 6.0)),
             )
             .show(ctx, |ui| {
-                self.ui_explorer_top_chrome(ui);
-
-                ui.separator();
-
             let loading_for: Option<Duration>;
             let (show_this_pc, is_offline, is_live, results_empty, is_all_indexed, is_searching) = {
                 let tab = &self.search_tabs[self.active_search_tab];
