@@ -12,6 +12,10 @@ use crate::models::{
 
 const SCHEMA_SQL: &str = include_str!("../sql/01_schema.sql");
 
+/// Hard upper bound for SQLite's WAL file size after checkpoints (64 MB).
+/// Without an explicit limit, SQLite defaults `journal_size_limit` to -1 (unlimited).
+pub const WAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
+
 pub struct Database {
     conn: Connection,
 }
@@ -41,8 +45,12 @@ impl Database {
             .map_err(|e| e.to_string())?;
         // [Claude] 1.0.14: write-ahead log, so the window can read the index while a scan or
         // the drive watcher writes to it (before, a reader waited for the writer to finish).
+        // [Antigravity] 1.0.32: cap WAL size (64 MB) and auto-checkpoint interval so the WAL
+        // cannot remain multi-GB on disk after write bursts.
         let _ = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0));
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
+        let _ = conn.pragma_update(None, "wal_autocheckpoint", 1000i64);
+        let _ = conn.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT_BYTES);
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("SQLite schema error: {}", e))?;
         // Auto-migrate existing databases safely (ignores error if column already exists)
@@ -57,6 +65,16 @@ impl Database {
             [],
         );
         Ok(Self { conn })
+    }
+
+    /// Checkpoints WAL frames back into the main database file and truncates the `-wal` file
+    /// when no reader holds older snapshots. Safe to call while other connections are open.
+    pub fn checkpoint_truncate(&self) -> Result<(i64, i64, i64), String> {
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .map_err(|e| format!("WAL checkpoint error: {}", e))
     }
 
     pub fn sync_drive_configs(&self, drives: &[DriveConfig]) -> Result<(), String> {
@@ -1140,12 +1158,26 @@ mod tests {
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
             .unwrap();
         assert_eq!(mode.to_ascii_lowercase(), "wal");
+        let limit: i64 = db
+            .conn
+            .query_row("PRAGMA journal_size_limit", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(limit, WAL_SIZE_LIMIT_BYTES);
         // A second connection reads while the first is open (the loader thread does this).
         let other = Database::open(&path).unwrap();
         assert_eq!(other.total_counts().0, 0);
         let res = Database::run_readonly_sql(&path, "SELECT COUNT(*) FROM files;").unwrap();
         assert_eq!(res.rows.len(), 1);
         drop(other);
+        // Write a batch and confirm checkpoint_truncate shrinks the WAL back to 0 bytes.
+        let mut db = db;
+        seed_sample_files(&mut db);
+        let (busy, _, _) = db.checkpoint_truncate().unwrap();
+        assert_eq!(busy, 0);
+        let wal_path = dir.join("hanap.db-wal");
+        if wal_path.exists() {
+            assert_eq!(std::fs::metadata(&wal_path).unwrap().len(), 0);
+        }
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }

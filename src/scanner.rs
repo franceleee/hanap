@@ -51,6 +51,9 @@ pub fn scan_drive_in_background(
             if entry.depth() == 0 {
                 return true;
             }
+            if is_db_or_data_path(entry.path(), &db_path) {
+                return false;
+            }
             if entry.file_type().is_dir() {
                 if let Some(name) = entry.file_name().to_str() {
                     if ignored_lower.contains(&name.to_ascii_lowercase()) {
@@ -98,6 +101,7 @@ pub fn scan_drive_in_background(
         let removed = db
             .prune_stale_for_drive(&root_path, &drive_code, scan_started_ts)
             .unwrap_or(0);
+        let _ = db.checkpoint_truncate();
 
         let _ = tx.send(BgEvent::ScanFinished {
             drive: root_path,
@@ -216,9 +220,14 @@ pub fn start_live_watcher(
 
         // [Claude] 1.0.14: tell the window at most every 2 s; programs writing files (builds,
         // downloads, browsers) send a stream of events.
+        // [Antigravity] 1.0.32: ignore Hanap's own database/data folder so watching the drive
+        // that holds hanap.db cannot trigger a self-indexing WAL loop, and checkpoint once quiet.
         const MIN_GAP: std::time::Duration = std::time::Duration::from_secs(2);
+        const CHECKPOINT_IDLE: std::time::Duration = std::time::Duration::from_secs(5);
         let mut pending = false;
         let mut last_sent: Option<std::time::Instant> = None;
+        let mut needs_checkpoint = false;
+        let mut last_write: Option<std::time::Instant> = None;
         loop {
             let event = match raw_rx.recv_timeout(std::time::Duration::from_millis(500)) {
                 Ok(ev) => Some(ev),
@@ -232,6 +241,13 @@ pub fn start_live_watcher(
                 pending = false;
                 last_sent = Some(std::time::Instant::now());
             }
+            if event.is_none()
+                && needs_checkpoint
+                && last_write.map_or(false, |t| t.elapsed() >= CHECKPOINT_IDLE)
+            {
+                let _ = db.checkpoint_truncate();
+                needs_checkpoint = false;
+            }
             let Some(event) = event else {
                 continue;
             };
@@ -239,7 +255,7 @@ pub fn start_live_watcher(
             let now = chrono::Utc::now().timestamp();
 
             for path in &event.paths {
-                if is_path_ignored(path, &ignored_lower) {
+                if is_db_or_data_path(path, &db_path) || is_path_ignored(path, &ignored_lower) {
                     continue;
                 }
 
@@ -270,8 +286,11 @@ pub fn start_live_watcher(
 
             if changed {
                 pending = true;
+                needs_checkpoint = true;
+                last_write = Some(std::time::Instant::now());
             }
         }
+        let _ = db.checkpoint_truncate();
     });
 
     Some(drive_release::hold(watcher, watched))
@@ -285,4 +304,85 @@ pub fn is_path_ignored(path: &Path, ignored_lower: &HashSet<String>) -> bool {
         }
     }
     false
+}
+
+fn normalize_path_key(path: &Path) -> String {
+    let mut s = path.to_string_lossy().into_owned();
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        s = rest.to_string();
+    }
+    if cfg!(windows) {
+        s = s.replace('/', "\\").to_ascii_lowercase();
+    }
+    while s.len() > 1 && (s.ends_with('\\') || s.ends_with('/')) {
+        // Keep drive root like "e:\" intact (len 3, second char ':').
+        if cfg!(windows) && s.len() == 3 && s.as_bytes()[1] == b':' {
+            break;
+        }
+        s.pop();
+    }
+    s
+}
+
+/// Returns true if `path` is Hanap's own SQLite database, one of its WAL/SHM/journal sidecar
+/// files, or anywhere inside Hanap's data directory (`db_path.parent()`).
+/// Prevents the live filesystem watcher from indexing `hanap.db-wal` in a self-writing loop.
+pub fn is_db_or_data_path(path: &Path, db_path: &Path) -> bool {
+    let p = normalize_path_key(path);
+    let db = normalize_path_key(db_path);
+    if p == db
+        || p == format!("{}-wal", db)
+        || p == format!("{}-shm", db)
+        || p == format!("{}-journal", db)
+    {
+        return true;
+    }
+    if let Some(parent) = db_path.parent() {
+        let dir = normalize_path_key(parent);
+        let is_bare_root = dir.is_empty()
+            || dir == "/"
+            || dir == "\\"
+            || (cfg!(windows) && dir.len() <= 3 && dir.as_bytes().get(1) == Some(&b':'));
+        if !is_bare_root {
+            let sep = if cfg!(windows) { '\\' } else { '/' };
+            if p == dir
+                || (p.starts_with(&dir) && p.as_bytes().get(dir.len()) == Some(&(sep as u8)))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignores_hanap_db_wal_and_data_dir_without_false_prefix_matches() {
+        let db = Path::new(r"E:\dev\hanap_data\hanap.db");
+        assert!(is_db_or_data_path(Path::new(r"E:\dev\hanap_data\hanap.db"), db));
+        assert!(is_db_or_data_path(Path::new(r"E:\dev\hanap_data\hanap.db-wal"), db));
+        assert!(is_db_or_data_path(Path::new(r"E:\dev\hanap_data\hanap.db-shm"), db));
+        assert!(is_db_or_data_path(Path::new(r"E:\dev\hanap_data\hanap.db-journal"), db));
+        assert!(is_db_or_data_path(Path::new(r"e:\DEV\HANAP_DATA\HANAP.DB-WAL"), db));
+        assert!(is_db_or_data_path(Path::new(r"\\?\E:\dev\hanap_data\hanap.db-wal"), db));
+        assert!(is_db_or_data_path(Path::new(r"E:\dev\hanap_data\thumbs\abc.jpg"), db));
+        assert!(is_db_or_data_path(Path::new(r"E:\dev\hanap_data"), db));
+
+        // Sibling folder sharing the prefix must NOT be ignored.
+        assert!(!is_db_or_data_path(
+            Path::new(r"E:\dev\hanap_data_backup\notes.txt"),
+            db
+        ));
+        assert!(!is_db_or_data_path(Path::new(r"E:\dev\Programs\hanap\Cargo.toml"), db));
+    }
+
+    #[test]
+    fn root_db_still_ignores_sidecars_without_ignoring_whole_drive() {
+        let db = Path::new(r"E:\hanap.db");
+        assert!(is_db_or_data_path(Path::new(r"E:\hanap.db-wal"), db));
+        assert!(!is_db_or_data_path(Path::new(r"E:\Videos\clip.mp4"), db));
+    }
 }
