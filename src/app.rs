@@ -89,6 +89,8 @@ mod appearance_probe;
 #[cfg(test)]
 mod rename_probe;
 #[cfg(test)]
+mod address_probe;
+#[cfg(test)]
 mod undo_probe;
 #[cfg(test)]
 mod drag_probe;
@@ -160,6 +162,10 @@ struct ExplorerTabState {
     scroll_to_selected: bool,
     address_editing: bool,
     address_input: String,
+    /// What was typed when the address bar was left without Enter. The next click brings it back.
+    address_draft: Option<String>,
+    /// The typed path that could not be opened, and why. Shown under the bar until it is changed.
+    address_error: Option<(String, String)>,
     query: SearchQuery,
     search_all_drives: bool,
     results: Vec<FileRecord>,
@@ -198,6 +204,8 @@ impl ExplorerTabState {
             scroll_to_selected: false,
             address_editing: false,
             address_input: String::new(),
+            address_draft: None,
+            address_error: None,
             query,
             search_all_drives: false,
             results: Vec::new(),
@@ -228,6 +236,42 @@ impl ExplorerTabState {
         }
     }
 
+    /// The open place as the address bar writes it.
+    fn location_text(&self) -> String {
+        match &self.location {
+            TabLocation::ThisPc => "This PC".to_string(),
+            TabLocation::AllIndexed => "All Indexed".to_string(),
+            TabLocation::Folder(p) => p.clone(),
+        }
+    }
+
+    /// Opens the address bar for typing: with the unfinished text if there is any, else with
+    /// the open place. Text already being typed stays.
+    fn open_address(&mut self) {
+        if !self.address_editing {
+            self.address_input = self.address_draft.take().unwrap_or_else(|| self.location_text());
+            self.address_error = None;
+            self.address_editing = true;
+        }
+    }
+
+    /// Clicked away: closes the address bar and keeps what was typed.
+    fn leave_address(&mut self) {
+        if self.address_editing {
+            self.address_editing = false;
+            let text = std::mem::take(&mut self.address_input);
+            let unfinished = !text.trim().is_empty() && text != self.location_text();
+            self.address_draft = unfinished.then_some(text);
+        }
+    }
+
+    /// Esc, or another place was opened: closes the address bar and forgets what was typed.
+    fn close_address(&mut self) {
+        self.address_editing = false;
+        self.address_draft = None;
+        self.address_error = None;
+    }
+
     fn navigate_to(&mut self, loc: TabLocation, push_history: bool) {
         if push_history && self.location != loc {
             self.back_stack.push(HistoryEntry {
@@ -242,7 +286,7 @@ impl ExplorerTabState {
         self.query.category = FileCategory::All;
         self.query.drive_filter = None;
         self.query.folder_filter = self.current_folder().map(|s| s.to_string());
-        self.address_editing = false;
+        self.close_address();
         self.selected_paths.clear();
         self.primary_selected = None;
         self.selection_anchor = None;
@@ -1123,14 +1167,9 @@ impl HanapApp {
                     || (i.modifiers.alt && i.key_pressed(egui::Key::D))
             }) {
                 self.active_tab = ActiveTab::Explorer;
-                let tab = &mut self.search_tabs[self.active_search_tab];
-                tab.address_input = match &tab.location {
-                    TabLocation::ThisPc => "This PC".to_string(),
-                    TabLocation::AllIndexed => "All Indexed".to_string(),
-                    TabLocation::Folder(p) => p.clone(),
-                };
-                tab.address_editing = true;
+                self.search_tabs[self.active_search_tab].open_address();
                 self.focus_address_once = true;
+                self.select_address_once = true;
             }
             if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::T)) {
                 let loc = self.search_tabs[self.active_search_tab].location.clone();

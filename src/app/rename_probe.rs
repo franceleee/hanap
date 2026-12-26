@@ -11,6 +11,7 @@ pub(super) struct Sim {
     root: std::path::PathBuf,
     folder: std::path::PathBuf,
     pub(super) size: egui::Vec2,
+    pub(super) modifiers: egui::Modifiers,
 }
 
 impl Sim {
@@ -29,7 +30,7 @@ impl Sim {
         let ctx = egui::Context::default();
         let f = normalize_windows_path(&folder.to_string_lossy());
         let app = HanapApp::with_config(&ctx, cfg, Some(f), None, None);
-        let mut s = Self { ctx, app, time: 0.0, root, folder, size: egui::vec2(1380.0, 860.0) };
+        let mut s = Self { ctx, app, time: 0.0, root, folder, size: egui::vec2(1380.0, 860.0), modifiers: egui::Modifiers::NONE };
         for _ in 0..8 {
             s.step(vec![]);
             std::thread::sleep(Duration::from_millis(20));
@@ -46,6 +47,7 @@ impl Sim {
                 self.size,
             )),
             events,
+            modifiers: self.modifiers,
             ..Default::default()
         };
         self.ctx.run(raw, |c| self.app.update_frame(c))

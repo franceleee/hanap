@@ -56,8 +56,8 @@ pub const ENTRIES: &[Entry] = &[
         section: "Seeker",
         title: "Address bar",
         short: "Click a folder name in the bar to jump there. Click the small arrow after a name to pick one of its subfolders.",
-        long: "The bar shows the path as clickable pieces. The small arrow after each piece lists that folder's subfolders. The arrow after This PC lists your drives. Click the empty part of the bar to copy the full path and open it for typing, with the text selected (this replaces what was on the clipboard). Ctrl+L or Alt+D open it without copying. When typing, Tab completes it and Enter goes there. Middle-click a piece to open it in a new tab. Drag files onto a piece to move them there.",
-        aka: &["breadcrumb", "type a path", "path bar", "jump to folder"],
+        long: "The bar shows the path as clickable pieces. The small arrow after each piece lists that folder's subfolders. The arrow after This PC lists your drives. Click the empty part of the bar, or press Ctrl+L or Alt+D, to type or paste a path. The whole path is selected, so a paste replaces it and Ctrl+C copies it; the click itself leaves the clipboard alone. Tab completes what you type and Enter goes there. The path of a file opens its folder with the file selected. If a path is not found, the bar stays open and says so, and you can correct it. If you click away before Enter, what you typed is still there at the next click; Esc, or opening another folder, drops it. Middle-click a piece to open it in a new tab. Drag files onto a piece to move them there.",
+        aka: &["breadcrumb", "type a path", "path bar", "jump to folder", "paste a path", "copy the path", "path not found"],
     },
     Entry {
         key: "windows_menu",

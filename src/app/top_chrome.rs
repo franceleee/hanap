@@ -23,7 +23,56 @@ fn long_paths_keep_their_end() {
     assert_eq!(hidden_crumbs(&[900.0], 100.0), 0);
 }
 
+fn set_text_cursor(ctx: &egui::Context, id: egui::Id, from: usize, to: usize) {
+    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+        egui::text::CCursor::new(from),
+        egui::text::CCursor::new(to),
+    )));
+    state.store(ctx, id);
+}
+
 impl HanapApp {
+    /// Goes to a path typed or pasted in the address bar. A file opens its folder with the file
+    /// selected. When there is no such path the bar stays open with the text and says so.
+    fn submit_typed_address(&mut self, raw: String) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            self.search_tabs[self.active_search_tab].close_address();
+            return;
+        }
+        if trimmed.eq_ignore_ascii_case("this pc") || trimmed.eq_ignore_ascii_case("my computer") {
+            self.navigate_active_tab(TabLocation::ThisPc, true);
+            return;
+        }
+        if trimmed.eq_ignore_ascii_case("all indexed") {
+            self.navigate_active_tab(TabLocation::AllIndexed, true);
+            return;
+        }
+        let norm = normalize_windows_path(trimmed);
+        if Path::new(&norm).is_file() {
+            self.reveal_in_hanap(&norm);
+            return;
+        }
+        let exists = Path::new(&norm).exists()
+            || self
+                .db
+                .as_ref()
+                .map(|d| d.has_indexed_files_in_folder(&norm))
+                .unwrap_or(false);
+        if exists {
+            self.navigate_active_tab(TabLocation::Folder(norm), true);
+            return;
+        }
+        let why = format!("Path not found: {}", norm);
+        let tab = &mut self.search_tabs[self.active_search_tab];
+        tab.address_error = Some((raw.clone(), why.clone()));
+        tab.address_input = raw;
+        tab.address_editing = true;
+        self.focus_address_once = true;
+        self.status_line = why;
+    }
+
     pub(super) fn ui_explorer_top_chrome(&mut self, ui: &mut egui::Ui) {
         // 1. Explorer Tabs Strip (clean, sharp, vector icons)
         let mut switch_to: Option<usize> = None;
@@ -143,6 +192,12 @@ impl HanapApp {
             // Address Bar (Editable TextEdit with Autocomplete OR Clickable Breadcrumbs + Dropdowns)
             let show_hidden = self.config.show_hidden_files;
             let sys_drives_snap = self.system_drives.clone();
+            // A tab that went to the back while its bar was open keeps what was typed.
+            for (i, tab) in self.search_tabs.iter_mut().enumerate() {
+                if i != self.active_search_tab {
+                    tab.leave_address();
+                }
+            }
             let tab_editing = self.search_tabs[self.active_search_tab].address_editing;
 
             if tab_editing {
@@ -157,6 +212,8 @@ impl HanapApp {
                     let mut __r = ui.add(
                         egui::TextEdit::singleline(&mut tab.address_input)
                             .desired_width(addr_w)
+                            // Tab completes the path here, it must not jump to the search box.
+                            .lock_focus(true)
                             .hint_text(r"Type path (e.g. E:\Videos or This PC) — Tab to autocomplete"),
                     );
                     if ui_icons::text_menu(&__r, &mut tab.address_input) {
@@ -164,32 +221,40 @@ impl HanapApp {
                     }
                     __r
                 };
+                // A path copied with its line break is still one path.
+                if resp.changed() && tab.address_input.contains(['\r', '\n']) {
+                    tab.address_input =
+                        tab.address_input.trim_matches(['\r', '\n']).replace("\r\n", " ").replace(['\r', '\n'], " ");
+                }
+                // Keys count only while typing here (Enter and Esc have just taken the focus away).
+                let typing = resp.has_focus() || resp.lost_focus();
                 if self.focus_address_once {
                     resp.request_focus();
                     self.focus_address_once = false;
                 }
                 if std::mem::take(&mut self.select_address_once) {
-                    let mut state = egui::TextEdit::load_state(ui.ctx(), resp.id).unwrap_or_default();
-                    let end = egui::text::CCursor::new(tab.address_input.chars().count());
-                    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
-                        egui::text::CCursor::new(0),
-                        end,
-                    )));
-                    state.store(ui.ctx(), resp.id);
+                    set_text_cursor(ui.ctx(), resp.id, 0, tab.address_input.chars().count());
                 }
-                if ui.input(|i| i.key_pressed(egui::Key::Tab)) {
+                if typing && ui.input(|i| i.key_pressed(egui::Key::Tab)) {
                     if let Some(first) = self.address_suggestions.first() {
                         tab.address_input = first.clone();
-                        resp.request_focus();
+                        let end = tab.address_input.chars().count();
+                        set_text_cursor(ui.ctx(), resp.id, end, end);
                     }
                 }
-                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                let enter = typing && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let esc = typing && ui.input(|i| i.key_pressed(egui::Key::Escape));
 
-                if !self.address_suggestions.is_empty() {
+                let error = tab
+                    .address_error
+                    .as_ref()
+                    .filter(|(text, _)| *text == tab.address_input)
+                    .map(|(_, why)| why.clone());
+                let mut over_list = false;
+                if !self.address_suggestions.is_empty() || error.is_some() {
                     let area_pos = egui::pos2(resp.rect.left(), resp.rect.bottom() + 2.0);
                     let mut picked_sug: Option<String> = None;
-                    egui::Area::new(egui::Id::new("addr_autocomplete_popup"))
+                    let list = egui::Area::new(egui::Id::new("addr_autocomplete_popup"))
                         .order(egui::Order::Foreground)
                         .fixed_pos(area_pos)
                         .show(ui.ctx(), |ui| {
@@ -197,6 +262,9 @@ impl HanapApp {
                                 .fill(theme::bg_surface())
                                 .show(ui, |ui| {
                                     ui.set_min_width(addr_w.max(240.0));
+                                    if let Some(why) = &error {
+                                        ui.colored_label(theme::warning(), why);
+                                    }
                                     for sug in &self.address_suggestions {
                                         if ui.selectable_label(false, sug).clicked() {
                                             picked_sug = Some(sug.clone());
@@ -204,6 +272,9 @@ impl HanapApp {
                                     }
                                 });
                         });
+                    over_list = ui
+                        .input(|i| i.pointer.interact_pos())
+                        .is_some_and(|p| list.response.rect.contains(p));
                     if let Some(s) = picked_sug {
                         typed_path_submit = Some(s);
                         tab.address_editing = false;
@@ -214,10 +285,10 @@ impl HanapApp {
                 if enter && !menu_keeps {
                     typed_path_submit = Some(tab.address_input.clone());
                     tab.address_editing = false;
-                } else if (esc && !menu_keeps)
-                    || (!menu_keeps && resp.lost_focus() && !ui.ctx().is_pointer_over_area())
-                {
-                    tab.address_editing = false;
+                } else if esc && !menu_keeps {
+                    tab.close_address();
+                } else if !menu_keeps && resp.lost_focus() && !over_list {
+                    tab.leave_address();
                 }
             } else {
                 let loc_snapshot = self.search_tabs[self.active_search_tab].location.clone();
@@ -369,7 +440,7 @@ impl HanapApp {
                                 egui::Sense::click(),
                             );
                             if edit_resp
-                                .on_hover_text("Click to copy the path (and type a new one)")
+                                .on_hover_text("Click to type or paste a path (Ctrl+C copies this one)")
                                 .clicked()
                             {
                                 activate_edit = true;
@@ -379,19 +450,10 @@ impl HanapApp {
                 }
 
                 if activate_edit {
-                    let tab = &mut self.search_tabs[self.active_search_tab];
-                    tab.address_input = match &tab.location {
-                        TabLocation::ThisPc => "This PC".to_string(),
-                        TabLocation::AllIndexed => "All Indexed".to_string(),
-                        TabLocation::Folder(p) => p.clone(),
-                    };
-                    tab.address_editing = true;
+                    // The clipboard stays as it is: it often holds the path to paste here.
+                    self.search_tabs[self.active_search_tab].open_address();
                     self.focus_address_once = true;
                     self.select_address_once = true;
-                    if let TabLocation::Folder(p) = &tab.location {
-                        ui.ctx().copy_text(p.clone());
-                        self.status_line = "Address copied.".to_string();
-                    }
                 }
             }
 
@@ -531,26 +593,7 @@ impl HanapApp {
             self.open_new_explorer_tab(loc);
         }
         if let Some(raw_path) = typed_path_submit {
-            let trimmed = raw_path.trim();
-            if trimmed.eq_ignore_ascii_case("this pc") || trimmed.eq_ignore_ascii_case("my computer")
-            {
-                self.navigate_active_tab(TabLocation::ThisPc, true);
-            } else if trimmed.eq_ignore_ascii_case("all indexed") {
-                self.navigate_active_tab(TabLocation::AllIndexed, true);
-            } else if !trimmed.is_empty() {
-                let norm = normalize_windows_path(trimmed);
-                let exists_disk = Path::new(&norm).exists();
-                let exists_index = self
-                    .db
-                    .as_ref()
-                    .map(|d| d.has_indexed_files_in_folder(&norm))
-                    .unwrap_or(false);
-                if exists_disk || exists_index {
-                    self.navigate_active_tab(TabLocation::Folder(norm), true);
-                } else {
-                    self.status_line = format!("Path not found: {}", norm);
-                }
-            }
+            self.submit_typed_address(raw_path);
         }
 
         // 3. Compact Active Filter Pills (only shown when actively filtering or searching in a folder)
